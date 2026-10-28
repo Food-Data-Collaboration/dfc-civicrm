@@ -15,6 +15,18 @@ composer.lock
 /.env
 /.env.local
 
+# Instance and SSH credentials for a CiviCRM test box - NEVER commit.
+# This repository is PUBLIC, so a stray `git add -A` here would publish
+# these to the world. A CiviCRM admin password is a password that installs
+# arbitrary PHP; treat it like a production credential.
+/.civicrm-auth
+/.civicrm-ssh
+/*-auth
+/*-credentials
+*.pem
+*.key
+!tests/fixtures/**
+
 # Release build output - tools/build-release.sh writes here
 /build/
 
