@@ -69,8 +69,13 @@ Notes that bit us and will bite the next person:
 * **No SQL.** The two extension-owned tables are created and dropped by
   `CiviMix\Schema\DfcCivicrm\AutomaticUpgrader` (declared in `info.xml`), which
   derives the DDL from `schema/*.entityType.php`.
-* **No DAO classes.** `CRM/Dfc/DAO/` belongs to lane-3 (sa-009). See the
-  hand-off notice at the top of `schema/DfcIdentity.entityType.php`.
+* **No DAO classes here.** The DAOs do exist - at `CRM/Dfc/DAO/` - but they are
+  schema-driven stubs extending `CRM_Core_DAO_Base`, and they belong with the
+  schema rather than with the managed entities, because their entire contents
+  are derived from `schema/*.entityType.php`. Putting them here would split a
+  declaration from the file it is derived from. See
+  `schema/DfcIdentity.entityType.php` for why they were absent until 2026-10-29
+  and what that cost.
 * **No nav link, no permission rows.** The settings page, its navigation entry
   and the `administer dfc_civicrm` permission are all created by the
   `setting-admin@1` mixin. The four DFC permissions are declared as plain

@@ -28,15 +28,20 @@ declare(strict_types=1);
  */
 
 /**
- * OWNERSHIP / HAND-OFF NOTICE.
+ * DAO NOTICE - RESOLVED 2026-10-29.
  *
- * The 'class' key below names the DAO that APIv4 instantiates to read and write
- * this table: CRM_Dfc_DAO_DfcWebId, expected at CRM/Dfc/DAO/DfcWebId.php
- * (PSR-0, reachable through info.xml's `<psr0 prefix="CRM_Dfc_" path="CRM/Dfc"/>`).
+ * The 'class' key below names the DAO behind this table:
+ * CRM_Dfc_DAO_DfcWebId, at CRM/Dfc/DAO/DfcWebId.php (PSR-0, reachable through
+ * info.xml's `<psr0 prefix="CRM_Dfc_" path="CRM/Dfc"/>`).
  *
- * THAT DAO DOES NOT EXIST YET - see the identical notice in
- * schema/DfcIdentity.entityType.php. `CRM/` is not owned by the extension-shell
- * lane; lane-3 (sa-009) owns these two tables.
+ * It exists as of 2026-10-29. This file previously carried a hand-off notice
+ * deferring `CRM/` to lane-3 (sa-009), which never delivered it. See the full
+ * account in schema/DfcIdentity.entityType.php, including the correction that
+ * matters most: a missing DAO does not merely break APIv4, it prevents the
+ * extension from being enabled at all.
+ *
+ * @see CRM/Dfc/DAO/DfcWebId.php
+ * @see schema/DfcIdentity.entityType.php
  */
 return [
   'name' => 'DfcWebId',

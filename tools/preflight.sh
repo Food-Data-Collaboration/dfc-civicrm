@@ -264,7 +264,18 @@ else
     fail "phpunit not installed"
 fi
 
-lint_out="$(find "${REPO_ROOT}/Civi" "${REPO_ROOT}/tests" -name '*.php' -exec php -l {} \; 2>&1 | grep -v '^No syntax errors' || true)"
+# The shipped PHP roots - Civi/ (PSR-4), CRM/ (PSR-0 DAOs), managed/ and
+# schema/ (both included by CiviCRM at runtime), templates/ - plus tests/.
+# CRM/ was added when the DAO stubs landed; managed/, schema/ and templates/
+# because linting only the directories somebody already thought of is exactly
+# how a new one ships unchecked. Directories are filtered to those that exist so
+# a legitimately-absent one is skipped rather than turned into a spurious lint
+# failure by find's own error output.
+lint_targets=()
+for d in Civi CRM managed schema templates tests; do
+    [ -d "${REPO_ROOT}/${d}" ] && lint_targets+=("${REPO_ROOT}/${d}")
+done
+lint_out="$(find "${lint_targets[@]}" -name '*.php' -exec php -l {} \; 2>&1 | grep -v '^No syntax errors' || true)"
 if [ -z "${lint_out}" ]; then
     ok "all PHP lints clean"
 else
@@ -322,6 +333,83 @@ else
    PHPUnit only evaluates the attribute when a coverage driver is loaded, so
    only the coverage job would ever notice.
 ${dangling}"
+fi
+
+# ---- every entityType 'class' must resolve to a real, matching file ---------
+#
+# Why this check exists: on 2026-10-29 the first live install of this extension
+# on a real CiviCRM instance died at `cv ext:enable` with
+#
+#     Class "CRM_Dfc_DAO_DfcIdentity" not found
+#
+# because schema/*.entityType.php declared 'class' => 'CRM_Dfc_DAO_DfcIdentity'
+# and info.xml promised the PSR-0 path for it, but CRM/ was never created - it
+# was deferred to a lane that never delivered it. Nothing in the unit suite could
+# see that: the suite has no CiviCRM runtime, so nothing ever asked the extension
+# system to instantiate the entity. Every other gate here was green.
+#
+# The failure is total, not graceful. CRM_Core_DAO_AllCoreTables maps the entity
+# to the class named by 'class' and instantiates it while enabling the
+# extension, so a missing file means the extension cannot be enabled at all -
+# the schema, the managed entities and the routes are all unreachable.
+#
+# So: assert the file exists, that it declares exactly the class the schema
+# names, and (as a warning) that its @property list still matches getFields().
+printf '\nDAO layer\n'
+dao_problems=""
+dao_drift=""
+shopt -s nullglob
+for schema_file in "${REPO_ROOT}"/schema/*.entityType.php; do
+    cls="$(sed -nE "s/^[[:space:]]*'class'[[:space:]]*=>[[:space:]]*'([^']+)'.*/\1/p" "${schema_file}" | head -1)"
+    if [ -z "${cls}" ]; then
+        dao_problems+="  $(basename "${schema_file}"): no 'class' key - the entity cannot be instantiated"$'\n'
+        continue
+    fi
+
+    # PSR-0 from the repository root, which is exactly what info.xml's
+    # <psr0 prefix="CRM_" path="."/> gives us: every underscore becomes a
+    # directory separator. Deriving it rather than hardcoding the two known
+    # paths means a third entity is checked the day it is written.
+    dao_rel="$(printf '%s' "${cls}" | tr '_' '/').php"
+    dao_file="${REPO_ROOT}/${dao_rel}"
+
+    if [ ! -f "${dao_file}" ]; then
+        dao_problems+="  ${cls} - declared by $(basename "${schema_file}"), but ${dao_rel} does not exist"$'\n'
+        continue
+    fi
+    if ! grep -qE "^class[[:space:]]+${cls}([[:space:]]|\{|$)" "${dao_file}"; then
+        dao_problems+="  ${dao_rel} does not declare class ${cls}"$'\n'
+        continue
+    fi
+
+    # The @property list is documentation for IDEs and static analysers, so a
+    # mismatch cannot break the runtime - hence a warning, not a failure. It is
+    # still worth reporting, because it is the only thing that keeps a docblock
+    # honest after the schema changes.
+    schema_fields="$(sed -n '/getFields/,$p' "${schema_file}" \
+        | grep -E "^    '[a-z_]+'" | sed -E "s/^    '([a-z_]+)'.*/\1/" | paste -sd, -)"
+    doc_fields="$(grep -E '^[[:space:]]*\*[[:space:]]+@property' "${dao_file}" \
+        | grep -oE '\$[a-z_]+' | tr -d '$' | paste -sd, -)"
+    if [ -n "${doc_fields}" ] && [ "${schema_fields}" != "${doc_fields}" ]; then
+        dao_drift+="  ${cls}: @property list differs from schema getFields()"$'\n'
+        dao_drift+="      schema: ${schema_fields}"$'\n'
+        dao_drift+="      dao   : ${doc_fields}"$'\n'
+    fi
+done
+shopt -u nullglob
+
+if [ -z "${dao_problems}" ]; then
+    ok "every entityType 'class' resolves to a file declaring that class"
+else
+    fail "entityType DAO missing or wrong. Enabling the extension would die with
+   'Class \"...\" not found', because the class named by 'class' is instantiated
+   during enable rather than looked up lazily.
+${dao_problems}"
+fi
+if [ -n "${dao_drift}" ]; then
+    warn "DAO @property docblock has drifted from the schema. Harmless to the
+   runtime, but the docblock is what a reader trusts instead of the schema:
+${dao_drift}"
 fi
 
 # --- 5. packaging ----------------------------------------------------------

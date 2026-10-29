@@ -76,6 +76,45 @@ agree, because a comment stating the invariant did not prevent the drift.
 
 ### Fixed
 
+- **The extension could not be enabled on a real CiviCRM instance.** The first
+  live install died at `cv ext:enable` with
+  `Class "CRM_Dfc_DAO_DfcIdentity" not found`. `schema/*.entityType.php`
+  declared `'class' => 'CRM_Dfc_DAO_DfcIdentity'` and `info.xml` promised the
+  PSR-0 path for it, but `CRM/` never existed — deferred to lane-3 (sa-009),
+  which never delivered it, while `tools/build-release.sh` carried it in
+  `RUNTIME_PATHS` as "not present, skipped". Because
+  `CRM_Core_DAO_AllCoreTables` instantiates that class *during* enable, this
+  was not a partial failure: the schema, managed entities and routes were all
+  unreachable because the extension could not be turned on. Logged as REG-008.
+- **The hand-off notice describing that gap said the opposite of what happened.**
+  `schema/DfcIdentity.entityType.php` asserted that install, enable, disable,
+  the settings screen, the routes, the managed entities and the schema would all
+  work without the DAO, with only APIv4 reads and writes failing. Every one of
+  those claims was wrong, and the notice was the only account of the gap anyone
+  would read. Corrected in both schema files and in `managed/README.md`.
+- **`CRM/`, `managed/`, `schema/` and `templates/` were never linted.**
+  `preflight.sh` linted only `Civi/` and `tests/`, so a syntax error in four of
+  the five shipped PHP roots would have reached a release.
+
+### Added
+
+- **`CRM/Dfc/DAO/{DfcIdentity,DfcWebId}.php`** — the two missing DAO classes.
+  Written as stubs extending `CRM_Core_DAO_Base`, which is how CiviCRM has
+  modelled schema-declared entities since 5.74 (core's own generated DAOs are the
+  same empty stubs); all field, index and table metadata resolves at runtime from
+  the `entityType` declaration, so repeating it in PHP would be a second source
+  of truth. The `@property` lists were verified against each schema's
+  `getFields()` — exact match on both entities.
+- **A `DAO layer` gate in `tools/preflight.sh`.** Fails if any entityType
+  `'class'` does not resolve to a file declaring that class, and warns if a DAO's
+  `@property` docblock has drifted from `getFields()`. The unit suite structurally
+  cannot catch this class of defect — it runs without a CiviCRM bootstrap, so
+  nothing ever asks the extension system to instantiate an entity — which is why
+  every other gate was green while install was impossible. Verified to fire, not
+  merely to pass: removing `CRM/Dfc/DAO/DfcWebId.php` makes preflight report the
+  missing class by name.
+- **The shipped PHP roots are now lint targets.** See Fixed above.
+
 - **PHP 8.5 support declared.** `<php_compatibility>` listed only 8.1–8.4, which
   — because that element is an allow-list rather than a floor — meant a site on
   PHP 8.5 was told this extension was incompatible. Added `<ver>8.5</ver>` and

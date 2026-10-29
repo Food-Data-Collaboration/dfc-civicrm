@@ -28,22 +28,37 @@ declare(strict_types=1);
  */
 
 /**
- * OWNERSHIP / HAND-OFF NOTICE.
+ * DAO NOTICE - RESOLVED 2026-10-29.
  *
- * The 'class' key below names the DAO that APIv4 instantiates to read and write
- * this table: CRM_Dfc_DAO_DfcIdentity, expected at CRM/Dfc/DAO/DfcIdentity.php
- * (PSR-0, reachable through info.xml's `<psr0 prefix="CRM_Dfc_" path="CRM/Dfc"/>`).
+ * The 'class' key below names the DAO behind this table:
+ * CRM_Dfc_DAO_DfcIdentity, at CRM/Dfc/DAO/DfcIdentity.php (PSR-0, reachable
+ * through info.xml's `<psr0 prefix="CRM_Dfc_" path="CRM/Dfc"/>`).
  *
- * THAT DAO DOES NOT EXIST YET. `CRM/` is not owned by the extension-shell
- * lane, and lane-3 (sa-009, "Identity entities") is the lane whose assignment
- * names civicrm_dfc_identity and civicrm_dfc_webid explicitly. Creating the
- * file here would have collided with that agent.
+ * It exists as of 2026-10-29. Until then this file carried a hand-off notice
+ * deferring `CRM/` to lane-3 (sa-009, "Identity entities"), which never
+ * delivered it. That notice also made a factual claim which turned out to be
+ * WRONG, and the correction matters more than the original:
  *
- * Consequence, stated plainly: install, enable, disable, the settings screen,
- * the routes, the managed entities and the *schema* all work without the DAO,
- * but any APIv4 get/save/create/update/delete against DfcIdentity fails with
- * "class not found" until the DAO lands. This is the single blocking gap for
- * CP-2 and is raised as a hand-off in sa-007's report.
+ *   It claimed install, enable, disable, the settings screen, the routes, the
+ *   managed entities and the schema would all work without the DAO, with only
+ *   APIv4 reads and writes failing. They do not. The first live install of this
+ *   extension, on a real CiviCRM instance, died at `cv ext:enable` with
+ *
+ *       Class "CRM_Dfc_DAO_DfcIdentity" not found
+ *
+ *   because CRM_Core_DAO_AllCoreTables instantiates the class named by 'class'
+ *   while the extension is being enabled. The lookup is not lazy and has no
+ *   fallback, so a missing DAO does not degrade a subset of features - it
+ *   prevents the extension from being enabled at all, which makes everything
+ *   downstream unreachable. The notice's severity assessment was backwards.
+ *
+ * The unit suite could never have caught this: it runs without a CiviCRM
+ * bootstrap, so nothing in it ever asked the extension system to instantiate the
+ * entity. The gate that now catches it is preflight's "DAO layer" check, which
+ * asserts every entityType 'class' resolves to a file declaring that class.
+ *
+ * @see CRM/Dfc/DAO/DfcIdentity.php
+ * @see tools/preflight.sh ("every entityType 'class' resolves")
  */
 return [
   'name' => 'DfcIdentity',
