@@ -57,15 +57,70 @@ fail() {
 # ---------------------------------------------------------------------------
 printf 'dfc_civicrm preflight\n\n'
 
+# ---------------------------------------------------------------------------
+# Which PHP to run under.
+#
+# Every check below shells out to PHP, and phpunit is reached through
+# vendor/bin/phpunit whose `#!/usr/bin/env php` picks whatever is first on
+# PATH. That is invisible on a machine where `php` is a complete build, and it
+# manufactures failures that have nothing to do with this extension on one where
+# it is not: a CLI build without ext-dom cannot start phpunit at all, and without
+# ext-simplexml every info.xml probe dies with a PHP fatal which this script then
+# reports as "info.xml is not well-formed XML" - a message naming a defect the
+# file does not have.
+#
+# A false failure is worse than no check, because it trains whoever reads the
+# output to discount real ones. So: prefer `php` when it qualifies, which leaves
+# CI's version matrix behaving exactly as it did, and otherwise fall back to a
+# versioned binary that does - naming it, so the substitution is never silent.
+# ---------------------------------------------------------------------------
+readonly PHPUNIT_EXTS=(dom filter json libxml mbstring tokenizer xmlwriter simplexml)
+
+php_qualifies() {
+    local cand="$1" ext
+    for ext in "${PHPUNIT_EXTS[@]}"; do
+        "${cand}" -m 2>/dev/null | grep -qix "${ext}" || return 1
+    done
+    return 0
+}
+
+PHP_BIN=""
+if command -v php >/dev/null 2>&1 && php_qualifies php; then
+    PHP_BIN="php"
+else
+    # Ascending from the declared floor. 8.1 is the version this extension must
+    # support, so it is the most meaningful local gate, not merely the first hit.
+    for cand in php8.1 php8.2 php8.3 php8.4 php8.5; do
+        if command -v "${cand}" >/dev/null 2>&1 && php_qualifies "${cand}"; then
+            PHP_BIN="${cand}"
+            break
+        fi
+    done
+fi
+
+# Always non-empty, so a missing interpreter becomes a reported failure rather
+# than an abort under `set -o errexit` on the first call that uses it.
+if [ -z "${PHP_BIN}" ]; then
+    PHP_BIN="php"
+    PHP_FALLBACK=1
+else
+    PHP_FALLBACK=0
+fi
+
 # --- 1. PHP -----------------------------------------------------------------
 printf 'PHP\n'
-if ! command -v php >/dev/null 2>&1; then
+if ! command -v "${PHP_BIN}" >/dev/null 2>&1; then
     fail "php not found"
 else
-    php_version="$(php -r 'echo PHP_VERSION;')"
-    info "php ${php_version}"
+    if [ "${PHP_FALLBACK}" -eq 1 ]; then
+        fail "no php on PATH carries the extensions preflight needs (${PHPUNIT_EXTS[*]}). Every check below would report an interpreter defect as if it were an extension defect."
+    elif [ "${PHP_BIN}" != "php" ]; then
+        info "php: 'php' is missing one of [${PHPUNIT_EXTS[*]}]; using '${PHP_BIN}' instead"
+    fi
+    php_version="$("${PHP_BIN}" -r 'echo PHP_VERSION;')"
+    info "php ${php_version} (${PHP_BIN})"
     # info.xml declares <php_compatibility> from 8.1.
-    if php -r 'exit(PHP_VERSION_ID >= 80100 ? 0 : 1);'; then
+    if "${PHP_BIN}" -r 'exit(PHP_VERSION_ID >= 80100 ? 0 : 1);'; then
         ok "php >= 8.1 (info.xml php_compatibility floor)"
     else
         fail "php ${php_version} is below the 8.1 floor declared in info.xml"
@@ -76,7 +131,7 @@ fi
 # may want more (gd, soap) but nothing here requires them.
 printf '\nPHP extensions\n'
 for ext in dom json libxml mbstring openssl; do
-    if php -m 2>/dev/null | grep -qix "${ext}"; then
+    if "${PHP_BIN}" -m 2>/dev/null | grep -qix "${ext}"; then
         ok "ext-${ext}"
     else
         fail "ext-${ext} missing"
@@ -84,7 +139,7 @@ for ext in dom json libxml mbstring openssl; do
 done
 # Curl and PDO are needed at runtime for JWKS/OIDC fetches and APIv4.
 for ext in curl pdo_mysql; do
-    if php -m 2>/dev/null | grep -qix "${ext}"; then
+    if "${PHP_BIN}" -m 2>/dev/null | grep -qix "${ext}"; then
         ok "ext-${ext}"
     else
         warn "ext-${ext} missing - OIDC discovery/JWKS fetch needs curl, APIv4 needs pdo_mysql"
@@ -95,12 +150,12 @@ done
 printf '\ninfo.xml\n'
 if [ ! -f "${REPO_ROOT}/info.xml" ]; then
     fail "info.xml missing - it must be at the repository ROOT for the Extensions Directory"
-elif ! php -r 'exit(simplexml_load_file($argv[1]) ? 0 : 1);' "${REPO_ROOT}/info.xml"; then
+elif ! "${PHP_BIN}" -r 'exit(simplexml_load_file($argv[1]) ? 0 : 1);' "${REPO_ROOT}/info.xml"; then
     fail "info.xml is not well-formed XML"
 else
     ok "info.xml parses and is at the repository root"
 
-    key="$(php -r '$x=simplexml_load_file($argv[1]); echo (string)$x["key"];' "${REPO_ROOT}/info.xml")"
+    key="$("${PHP_BIN}" -r '$x=simplexml_load_file($argv[1]); echo (string)$x["key"];' "${REPO_ROOT}/info.xml")"
     # CRM_Extension_Info::parse() reads key and file off the root element, and
     # CiviCRM resolves the extension from <ext-dir>/<key>/<file>.php - so the
     # directory name MUST equal the key or nothing resolves.
@@ -110,14 +165,14 @@ else
         fail "key '${key}' does not match directory '$(basename -- "${REPO_ROOT}")' - CiviCRM will not resolve the extension"
     fi
 
-    file_attr="$(php -r '$x=simplexml_load_file($argv[1]); echo (string)$x->file;' "${REPO_ROOT}/info.xml")"
+    file_attr="$("${PHP_BIN}" -r '$x=simplexml_load_file($argv[1]); echo (string)$x->file;' "${REPO_ROOT}/info.xml")"
     if [ -f "${REPO_ROOT}/${file_attr}.php" ]; then
         ok "<file>${file_attr}</file>.php present at the extension root"
     else
         fail "<file>${file_attr}</file> does not exist at the extension root"
     fi
 
-    stage="$(php -r '$x=simplexml_load_file($argv[1]); echo (string)$x->develStage;' "${REPO_ROOT}/info.xml")"
+    stage="$("${PHP_BIN}" -r '$x=simplexml_load_file($argv[1]); echo (string)$x->develStage;' "${REPO_ROOT}/info.xml")"
     info "develStage=${stage}"
     if [ "${stage}" = "stable" ]; then
         ok "stable - eligible for the Extensions Directory"
@@ -127,7 +182,7 @@ else
 
     # The declared CiviCRM floor is the most consequential untested claim in the
     # repository - it gates installation and nothing has installed yet.
-    floor="$(php -r '$x=simplexml_load_file($argv[1]); $n=$x->xpath("//compatibility/ver"); echo $n ? (string)$n[0] : "";' "${REPO_ROOT}/info.xml")"
+    floor="$("${PHP_BIN}" -r '$x=simplexml_load_file($argv[1]); $n=$x->xpath("//compatibility/ver"); echo $n ? (string)$n[0] : "";' "${REPO_ROOT}/info.xml")"
     if [ -n "${floor}" ]; then
         info "<compatibility><ver>${floor}</ver> - UNVERIFIED. No CiviCRM instance has installed this."
         warn "compatibility floor ${floor} is derived from mixin versions, not tested. verify-install.sh must prove it."
@@ -136,7 +191,7 @@ else
     fi
 
     # Mixins are the load-bearing part of the classloader and route wiring.
-    mixins="$(php -r '$x=simplexml_load_file($argv[1]); foreach ($x->mixins->mixin as $m) { echo (string)$m, PHP_EOL; }' "${REPO_ROOT}/info.xml")"
+    mixins="$("${PHP_BIN}" -r '$x=simplexml_load_file($argv[1]); foreach ($x->mixins->mixin as $m) { echo (string)$m, PHP_EOL; }' "${REPO_ROOT}/info.xml")"
     for m in ${mixins}; do
         info "mixin ${m}"
     done
@@ -157,7 +212,7 @@ else
     #   1. the declared list is non-empty and starts at the composer floor
     #   2. the CI matrix is exactly the declared list
     #   3. composer.json's constraint does not claim a higher floor
-    php_compat="$(php -r '$x=simplexml_load_file($argv[1]); $n=$x->php_compatibility->ver; if ($n) { foreach ($n as $v) { echo (string)$v, PHP_EOL; } }' "${REPO_ROOT}/info.xml")"
+    php_compat="$("${PHP_BIN}" -r '$x=simplexml_load_file($argv[1]); $n=$x->php_compatibility->ver; if ($n) { foreach ($n as $v) { echo (string)$v, PHP_EOL; } }' "${REPO_ROOT}/info.xml")"
     if [ -z "${php_compat}" ]; then
         warn "info.xml declares no <php_compatibility>. CiviCRM introduced the element in 5.81, so on an older core the list is simply ignored."
     else
@@ -165,7 +220,7 @@ else
         info "<php_compatibility>: ${declared_php}"
         highest_declared="$(printf '%s\n' "${php_compat}" | sort -V | tail -n 1)"
 
-        composer_floor="$(php -r '
+        composer_floor="$("${PHP_BIN}" -r '
             $d = json_decode((string) file_get_contents($argv[1]), true);
             $c = $d["require"]["php"] ?? "";
             if (preg_match("/(\d+)\.(\d+)/", $c, $m)) { echo $m[1] . "." . $m[2]; }
@@ -255,7 +310,7 @@ fi
 # --- 4. lint + tests -------------------------------------------------------
 printf '\nStatic checks\n'
 if [ -x "${REPO_ROOT}/vendor/bin/phpunit" ]; then
-    if "${REPO_ROOT}/vendor/bin/phpunit" --testsuite unit >/dev/null 2>&1; then
+    if "${PHP_BIN}" "${REPO_ROOT}/vendor/bin/phpunit" --testsuite unit >/dev/null 2>&1; then
         ok "unit suite passes"
     else
         fail "unit suite FAILS - do not ship a red suite"
@@ -275,7 +330,7 @@ lint_targets=()
 for d in Civi CRM managed schema templates tests; do
     [ -d "${REPO_ROOT}/${d}" ] && lint_targets+=("${REPO_ROOT}/${d}")
 done
-lint_out="$(find "${lint_targets[@]}" -name '*.php' -exec php -l {} \; 2>&1 | grep -v '^No syntax errors' || true)"
+lint_out="$(find "${lint_targets[@]}" -name '*.php' -exec "${PHP_BIN}" -l {} \; 2>&1 | grep -v '^No syntax errors' || true)"
 if [ -z "${lint_out}" ]; then
     ok "all PHP lints clean"
 else
@@ -292,7 +347,7 @@ fi
 # here with no driver needed, so this catches it locally.
 dangling="$(
     cd "${REPO_ROOT}" || exit 1
-    php -r '
+    "${PHP_BIN}" -r '
         require "vendor/autoload.php";
         $files = new RecursiveIteratorIterator(
             new RecursiveDirectoryIterator(__DIR__ . "/tests", FilesystemIterator::SKIP_DOTS)

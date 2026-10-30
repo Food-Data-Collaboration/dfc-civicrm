@@ -95,6 +95,18 @@ agree, because a comment stating the invariant did not prevent the drift.
 - **`CRM/`, `managed/`, `schema/` and `templates/` were never linted.**
   `preflight.sh` linted only `Civi/` and `tests/`, so a syntax error in four of
   the five shipped PHP roots would have reached a release.
+- **`tools/preflight.sh` reported three failures caused by the interpreter, not
+  by the extension.** It invoked whatever `php` was first on `PATH` for every
+  check, and reached phpunit through `vendor/bin/phpunit`'s `#!/usr/bin/env
+  php`. On a machine whose default `php` is a CLI build without `ext-dom` and
+  `ext-simplexml`, that meant phpunit could not start at all and every
+  `info.xml` probe died with a PHP fatal which the script then reported as
+  *"info.xml is not well-formed XML"* — naming a defect the file does not have.
+  Preflight now resolves a `PHP_BIN` that actually carries the required
+  extensions, preferring plain `php` so CI's version matrix behaves exactly as
+  before, and reports which binary it chose. A gate that fails for reasons
+  unrelated to the thing it gates is worse than no gate: it teaches the reader
+  to discount it.
 
 ### Added
 
