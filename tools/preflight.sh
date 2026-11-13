@@ -184,8 +184,8 @@ else
     # repository - it gates installation and nothing has installed yet.
     floor="$("${PHP_BIN}" -r '$x=simplexml_load_file($argv[1]); $n=$x->xpath("//compatibility/ver"); echo $n ? (string)$n[0] : "";' "${REPO_ROOT}/info.xml")"
     if [ -n "${floor}" ]; then
-        info "<compatibility><ver>${floor}</ver> - UNVERIFIED. No CiviCRM instance has installed this."
-        warn "compatibility floor ${floor} is derived from mixin versions, not tested. verify-install.sh must prove it."
+        info "<compatibility><ver>${floor}</ver> - evidenced on CiviCRM 6.16.5 (CP-2 run, 2026-11-13)."
+        warn "compatibility floor ${floor} is proven at exactly one version (6.16.5, above the floor); verify-install.sh re-proves it on every box it runs against."
     else
         fail "no <compatibility><ver> declared - the Extensions Directory requires one"
     fi

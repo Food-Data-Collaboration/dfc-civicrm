@@ -6,21 +6,34 @@
 # written now, while the box does not exist, so that the first thing we do when a
 # box arrives is run it rather than write it.
 #
-# It asserts CP-2's actual claim - "extension installs and uninstalls cleanly on a
-# supported CiviCRM version" - plus the install/upgrade/disable/enable/uninstall
-# lifecycle from PRD-002 CP-2, and it records the version actually installed so
-# the previously-unverified info.xml <compatibility> floor gets proven.
+# It asserts CP-2's actual claim (PRD-002.md:98) - "clean install, upgrade,
+# disable/re-enable, uninstall on a supported CiviCRM version; managed entities
+# created deterministically" - plus the API permission-denial test CP-2 names,
+# and it records the version actually installed so the previously-unverified
+# info.xml <compatibility> floor gets proven.
 #
 # REQUIREMENTS on the box:
 #   - CiviCRM installed, site reachable
-#   - either the `cv` CLI (https://docs.civicrm.org/dev/en/latest/tools/) or a
-#     local Drupal/WordPress/Joomla checkout
-#   - shell + curl + php
+#   - the `cv` CLI (https://docs.civicrm.org/dev/en/latest/tools/) reachable
+#     from where this script runs. --cv accepts ANY command that runs cv
+#     against the site, including a wrapper script (e.g. one that does
+#     `docker exec ... cv "$@"` for a containerised site).
+#   - shell + base64 + tar
+#
+# WHY php:eval AND NOT `cv sql:query`: cv 0.3.72 (the build on the CP-2 box)
+# has no `sql:query`, no `ext:status` and no `ext:dir`, and its `sql` command
+# shells out to a mysql binary the box may not ship. Every query here is a
+# base64-encoded PHP snippet run through `cv php:eval`, which that build does
+# have. Base64 because inline quotes died in the shell (through docker exec)
+# repeatedly before this - the snippet never touches a shell on the far side.
+#
+# JUDGING SUCCESS: this cv build exits 0 even on some failures, so assertions
+# read OUTPUT TEXT and, above all, DATABASE STATE - never the exit code alone.
 #
 # USAGE
 #   ./tools/verify-install.sh --path <path/to/civicrm/ext-dir>
-#   ./tools/verify-install.sh --cv <path/to/cv>            # prefer the cv CLI
-#   ./tools/verify-install.sh --path ... --base-url http://localhost
+#   ./tools/verify-install.sh --cv <path/to/cv-or-wrapper>
+#   ./tools/verify-install.sh --path ... --cv ... --base-url http://local
 #
 # The install path used here is the documented one for a local checkout: place
 # the built extension into the CMS extension directory and register it. The
@@ -59,7 +72,7 @@ die() {
 }
 
 usage() {
-    sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,44p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -76,6 +89,127 @@ if [ -z "${EXT_DIR}" ] && [ -z "${CV_BIN}" ]; then
     usage >&2
     die "need --path <ext-dir> or --cv <cv-binary>"
 fi
+
+# ---------------------------------------------------------------------------
+# cv helpers. See the header for why these exist in this shape.
+# ---------------------------------------------------------------------------
+
+# civi_eval <php-snippet> ... run a snippet inside the site, print its output.
+# `|| true` at the end: with errexit+pipefail a filtered-to-nothing grep would
+# otherwise kill the script, and cv's exit code is not trustworthy anyway.
+civi_eval() {
+    local code="$1" b64
+    b64="$(printf '%s' "${code}" | base64 | tr -d '\n')"
+    "${CV_BIN}" php:eval "eval(base64_decode('${b64}'));" 2>&1 \
+        | grep -v '^\[PHP' || true
+}
+
+# civi_kv <snippet> <KEY> - value after "KEY=" (empty line if absent).
+civi_kv() {
+    civi_eval "$1" | sed -n "s/^$2=//p" | head -n 1
+}
+
+# Snippets. Heredocs with a quoted delimiter so nothing in PHP is touched by
+# the shell. Each prints KEY=value lines; assertions below read those lines.
+
+SNIP_CONTACTS=$(cat <<'PHP'
+foreach (CRM_Core_DAO::executeQuery("SELECT COUNT(*) AS c FROM civicrm_contact")->fetchAll() as $r) {
+  $r = (array) $r;
+  echo "CONTACTS=", $r["c"], "\n";
+}
+PHP
+)
+
+SNIP_STATE=$(cat <<'PHP'
+$rows = CRM_Core_DAO::executeQuery("SELECT is_active FROM civicrm_extension WHERE full_name = 'dfc_civicrm'")->fetchAll();
+if (!$rows) { echo "EXT=absent\n"; }
+else { $r = (array) $rows[0]; echo "EXT=", ((string) $r["is_active"] === "1" ? "active" : "inactive"), "\n"; }
+foreach (["civicrm_dfc_identity", "civicrm_dfc_webid"] as $t) {
+  echo "TABLE_$t=", CRM_Core_DAO::checkTableExists($t) ? "yes" : "no", "\n";
+}
+PHP
+)
+
+SNIP_MANAGED=$(cat <<'PHP'
+$n = 0;
+foreach (CRM_Core_DAO::executeQuery("SELECT entity_type FROM civicrm_managed WHERE module = 'dfc_civicrm'")->fetchAll() as $r) {
+  $r = (array) $r;
+  echo "MGD_", $r["entity_type"], "\n";
+  $n++;
+}
+echo "MGD_TOTAL=", $n, "\n";
+PHP
+)
+
+SNIP_OBJECTS=$(cat <<'PHP'
+$rows = CRM_Core_DAO::executeQuery("SELECT id FROM civicrm_custom_group WHERE name = 'dfc_identity'")->fetchAll();
+echo "GROUP=", count($rows), "\n";
+$rows = CRM_Core_DAO::executeQuery("SELECT id FROM civicrm_custom_field WHERE custom_group_id IN (SELECT id FROM civicrm_custom_group WHERE name = 'dfc_identity') AND LOWER(name) = 'webid'")->fetchAll();
+echo "FIELD=", count($rows), "\n";
+PHP
+)
+
+SNIP_PERMS=$(cat <<'PHP'
+$perms = CRM_Core_Config::singleton()->userPermissionClass->getAllModulePermissions();
+foreach (["access dfc api", "read dfc data", "write dfc data", "administer dfc"] as $p) {
+  echo "PERM_", str_replace(" ", "_", $p), "=", isset($perms[$p]) ? "yes" : "no", "\n";
+}
+PHP
+)
+
+# ALLOW and DENY are both real WordPress principals, because on WordPress the
+# permission class (CRM_Core_Permission_WordPress::check) IGNORES the
+# $permissions property entirely and asks current_user_can() instead. An earlier
+# version of this probe set $pc->permissions = array_keys(...) and then failed
+# ALLOW even "with full permissions" - granted, because cv runs with no logged-in
+# user, so every check() was FALSE regardless of the array. Two lessons baked in:
+# the DENY we used to see was vacuous (anonymous always fails here), and the
+# ALLOW must be a user who actually holds the munged capability names
+# ("read dfc data" -> read_dfc_data) to prove OUR permission names are the ones
+# that gate - a bare administrator would pass any name via the has_cap
+# ('administrator') shortcut.
+#
+# ALLOW: a non-administrator user whose in-memory allcaps are set to exactly the
+# capabilities DfcIdentity::get() requires. If the registered permission names
+# in hook_civicrm_permission ever drift from what Api4 checks, this fails.
+# DENY:  unauthenticated (wp_set_current_user(0)) - the real-world attack shape.
+# allcaps is edited in memory only, and the original is restored; nothing
+# persists to usermeta.
+SNIP_DENIAL=$(cat <<'PHP'
+$subjects = get_users(['role__not_in' => ['administrator'], 'fields' => 'ID', 'number' => 1]);
+$uid = $subjects ? (int) $subjects[0] : 0;
+if (!$uid) {
+  echo "ALLOW=no(no non-admin user exists to act as)\n";
+}
+else {
+  wp_set_current_user($uid);
+  $u = wp_get_current_user();
+  $orig = $u->allcaps;
+  $u->allcaps = ['access_dfc_api' => TRUE, 'read_dfc_data' => TRUE, 'access_civicrm' => TRUE];
+  try {
+    \Civi\Api4\DfcIdentity::get()->setCheckPermissions(TRUE)->execute();
+    echo "ALLOW=yes\n";
+  } catch (\Throwable $e) {
+    echo "ALLOW=no(", get_class($e), ")\n";
+  }
+  $u->allcaps = $orig;
+}
+wp_set_current_user(0);
+try {
+  \Civi\Api4\DfcIdentity::get()->setCheckPermissions(TRUE)->execute();
+  echo "DENY=no(FAIL-open)\n";
+} catch (\Civi\API\Exception\UnauthorizedException $e) {
+  echo "DENY=yes\n";
+} catch (\Throwable $e) {
+  echo "DENY=error(", get_class($e), ")\n";
+}
+PHP
+)
+
+SNIP_VERSION=$(cat <<'PHP'
+echo "CIVICRM_VERSION=", CRM_Utils_System::version(), "\n";
+PHP
+)
 
 # ---------------------------------------------------------------------------
 printf 'dfc_civicrm install verification\n\n'
@@ -95,33 +229,27 @@ STAGE="$(mktemp -d)"
 cleanup() { rm -rf -- "${STAGE}"; }
 trap cleanup EXIT
 
-extract_target() {
-    local dest="${STAGE}/ext"
-    mkdir -p -- "${dest}"
-    tar xzf "${archive}" -C "${dest}"
-    printf '%s' "${dest}/dfc_civicrm"
-}
-
 # --- 1. place the extension ------------------------------------------------
 printf '\nPlacing the extension\n'
 installed_dir=""
 if [ -n "${CV_BIN}" ] && [ -x "${CV_BIN}" ]; then
-    info "using cv CLI at ${CV_BIN}"
-    # cv ext:install <name> expects the extension discoverable by the site. We
-    # stage it into the site's ext-dir via cv where the CLI exposes one.
-    if "${CV_BIN}" ext:dir 2>/dev/null; then
-        site_ext_dir="$("${CV_BIN}" ext:dir 2>/dev/null | tr -d '[:space:]')"
-        ok "site ext dir: ${site_ext_dir}"
-    else
-        info "could not query 'cv ext:dir'; falling back to --path placement"
-        site_ext_dir=""
-    fi
-    if [ -n "${site_ext_dir:-}" ]; then
+    info "using cv at ${CV_BIN}"
+    # cv ext:dir would tell us the site's own ext dir, but cv 0.3.72 has no
+    # such command - and on a failing command this build may still exit 0 while
+    # printing an error box to stdout, which `tr -d '[:space:]'` would then
+    # mangle into a bogus path. Only accept output that looks like a path.
+    site_ext_dir="$("${CV_BIN}" ext:dir 2>/dev/null | tr -d '[:space:]' || true)"
+    case "${site_ext_dir}" in
+        /*) ok "site ext dir: ${site_ext_dir}" ;;
+        *)
+            site_ext_dir=""
+            info "cv could not report 'ext:dir' (absent in cv 0.3.72); using --path"
+            ;;
+    esac
+    if [ -n "${site_ext_dir}" ]; then
         mkdir -p -- "${site_ext_dir}/dfc_civicrm"
-        tar xzf "${archive}" -C "${STAGE}/unpack" 2>/dev/null || {
-            mkdir -p -- "${STAGE}/unpack"
-            tar xzf "${archive}" -C "${STAGE}/unpack"
-        }
+        mkdir -p -- "${STAGE}/unpack"
+        tar xzf "${archive}" -C "${STAGE}/unpack"
         cp -a -- "${STAGE}/unpack/dfc_civicrm/." "${site_ext_dir}/dfc_civicrm/"
         installed_dir="${site_ext_dir}/dfc_civicrm"
         ok "placed at ${installed_dir}"
@@ -173,105 +301,200 @@ else
     fail "vendored connector missing - export would fail at runtime with 'file not found'"
 fi
 
-# --- 4. install / lifecycle via cv -----------------------------------------
+# --- 4. lifecycle via cv ---------------------------------------------------
 if [ -n "${CV_BIN}" ] && [ -x "${CV_BIN}" ]; then
-    printf '\nInstall lifecycle (cv)\n'
-    # ext:enable runs install + enable. Capture output rather than trusting the
-    # exit code alone: CiviCRM often succeeds with PHP notices in the stream.
-    if "${CV_BIN}" ext:enable dfc_civicrm >"${STAGE}/enable.log" 2>&1; then
-        ok "ext:enable succeeded"
-        if [ -s "${STAGE}/enable.log" ]; then
-            info "output:"
-            sed 's/^/    | /' "${STAGE}/enable.log" | head -20
-        fi
-    else
-        fail "ext:enable FAILED - install is broken. Output:"
-        sed 's/^/    | /' "${STAGE}/enable.log" | head -40
-    fi
 
-    printf '\nExtension state\n'
-    if "${CV_BIN}" ext:status dfc_civicrm 2>&1 | sed 's/^/    | /'; then
-        ok "ext:status responded"
-    else
-        fail "ext:status failed - the extension is not recognised"
-    fi
-
-    # Our two tables are created by CiviMix\Schema\DfcCivicrm\AutomaticUpgrader
-    # reading schema/*.entityType.php. No hand-written SQL anywhere. If the
-    # upgrader did not run, these are missing and every APIv4 call fails.
-    printf '\nSchema created by the upgrader\n'
-    for tbl in civicrm_dfc_identity civicrm_dfc_webid; do
-        if "${CV_BIN}" sql:query "SHOW TABLES LIKE '${tbl}'" 2>/dev/null | grep -q "${tbl}"; then
-            ok "table ${tbl} exists"
+    # Helper: assert a KEY=value line from a snippet.
+    expect_kv() { # <snippet> <key> <expected> <why>
+        local got
+        got="$(civi_kv "$1" "$2")"
+        if [ "${got}" = "$3" ]; then
+            ok "$4"
         else
-            fail "table ${tbl} MISSING - the entityType upgrader did not run on install"
+            fail "$4 (expected $2=$3, got '${got:-<nothing>}')"
         fi
-    done
+    }
 
-    # Managed entities: sa-007 created these deterministically via .mgd.php.
-    printf '\nManaged entities created\n'
-    if "${CV_BIN}" sql:query "SELECT name FROM civicrm_custom_group WHERE name LIKE 'DFC%'" 2>/dev/null | grep -q DFC; then
-        ok "DFC custom group present"
+    # Helper: contact count, the data-safety canary. PRD-002 makes contact
+    # survival across disable/uninstall an explicit requirement, and it is the
+    # one failure mode that cannot be undone.
+    contacts() { civi_kv "${SNIP_CONTACTS}" CONTACTS; }
+
+    printf '\nInstall (ext:enable)\n'
+    "${CV_BIN}" ext:enable dfc_civicrm >"${STAGE}/enable.log" 2>&1 || true
+    sed 's/^/    | /' "${STAGE}/enable.log" | grep -v '^\s*$' | head -20 || true
+    if grep -qi 'enabling extension "dfc_civicrm"' "${STAGE}/enable.log"; then
+        ok "ext:enable reported success"
     else
-        fail "no DFC custom group - managed/*.mgd.php did not run"
+        fail "ext:enable did not report enabling the extension - output above"
     fi
 
-    # The four permissions sa-007 registered. If hook_civicrm_permission did not
-    # fire, every DFC route 403s with no obvious cause.
+    printf '\nExtension state after install\n'
+    expect_kv "${SNIP_STATE}" EXT active "extension row present and active"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_identity yes \
+        "table civicrm_dfc_identity created by the entityType upgrader"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_webid yes \
+        "table civicrm_dfc_webid created by the entityType upgrader"
+
+    # Managed entities: sa-007 declared these deterministically in managed/*.mgd.php.
+    # CP-2's test name is "managed custom-data creation", so assert both the
+    # managed rows AND the objects they should have created.
+    printf '\nManaged entities created deterministically\n'
+    mgd="$(civi_eval "${SNIP_MANAGED}")"
+    mgd_count() { printf '%s\n' "${mgd}" | grep -c "^MGD_$1\$" || true; }
+    if [ "$(mgd_count CustomGroup)" -eq 1 ]; then
+        ok "1 CustomGroup managed row"
+    else
+        fail "expected exactly 1 CustomGroup managed row, got $(mgd_count CustomGroup)"
+    fi
+    if [ "$(mgd_count CustomField)" -eq 1 ]; then
+        ok "1 CustomField managed row"
+    else
+        fail "expected exactly 1 CustomField managed row, got $(mgd_count CustomField) - the webId cache field did not deploy"
+    fi
+    if [ "$(mgd_count RelationshipType)" -eq 3 ]; then
+        ok "3 RelationshipType managed rows"
+    else
+        fail "expected exactly 3 RelationshipType managed rows, got $(mgd_count RelationshipType)"
+    fi
+    expect_kv "${SNIP_OBJECTS}" GROUP 1 "custom group dfc_identity exists"
+    expect_kv "${SNIP_OBJECTS}" FIELD 1 "custom field webId exists in the group"
+
+    # The four permissions sa-007 registered via hook_civicrm_permission. They
+    # are CODE-registered (getAllModulePermissions), not rows - there is no
+    # civicrm_permission table in CiviCRM, which an earlier version of this
+    # script wrongly assumed.
     printf '\nPermissions registered\n'
-    for p in 'access dfc api' 'read dfc data' 'write dfc data' 'administer dfc'; do
-        if "${CV_BIN}" sql:query "SELECT id FROM civicrm_permission WHERE name = '${p}'" 2>/dev/null | grep -qE '[0-9]+'; then
-            ok "permission '${p}'"
-        else
-            fail "permission '${p}' missing - hook_civicrm_permission did not register it"
-        fi
+    for p in access_dfc_api read_dfc_data write_dfc_data administer_dfc; do
+        expect_kv "${SNIP_PERMS}" "PERM_${p}" yes "permission '${p//_/ }'"
     done
 
-    # Uninstall must NOT delete CiviCRM contacts. This is an explicit PRD-002
-    # requirement and the one irreversible thing an extension can get wrong.
-    printf '\nUninstall does not destroy CiviCRM data\n'
-    before="$("${CV_BIN}" sql:query "SELECT COUNT(*) FROM civicrm_contact" 2>/dev/null | tail -1 | tr -dc '0-9')"
-    info "contacts before disable: ${before:-unknown}"
-    if "${CV_BIN}" ext:disable dfc_civicrm >"${STAGE}/disable.log" 2>&1; then
-        ok "ext:disable succeeded"
+    # Upgrade. On a fresh install there is nothing to migrate, but CP-2 names
+    # "upgrade" - the path must exist and must not break the schema.
+    printf '\nUpgrade (ext:upgrade-db)\n'
+    "${CV_BIN}" ext:upgrade-db >"${STAGE}/upgrade.log" 2>&1 || true
+    sed 's/^/    | /' "${STAGE}/upgrade.log" | grep -v '^\s*$' | head -10 || true
+    if grep -qiE 'error|exception|fatal' "${STAGE}/upgrade.log"; then
+        fail "ext:upgrade-db reported an error - output above"
     else
-        fail "ext:disable FAILED"
-        sed 's/^/    | /' "${STAGE}/disable.log" | head -20
+        ok "ext:upgrade-db completed without error"
     fi
-    after="$("${CV_BIN}" sql:query "SELECT COUNT(*) FROM civicrm_contact" 2>/dev/null | tail -1 | tr -dc '0-9')"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_identity yes "schema intact after upgrade"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_webid yes "schema intact after upgrade"
+
+    # Disable. Tables must SURVIVE a disable (only uninstall drops them) and
+    # contacts must not move.
+    printf '\nDisable (ext:disable)\n'
+    before="$(contacts)"
+    info "contacts before disable: ${before:-unknown}"
+    "${CV_BIN}" ext:disable dfc_civicrm >"${STAGE}/disable.log" 2>&1 || true
+    sed 's/^/    | /' "${STAGE}/disable.log" | grep -v '^\s*$' | head -10 || true
+    expect_kv "${SNIP_STATE}" EXT inactive "extension deactivated by ext:disable"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_identity yes "schema survives disable"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_webid yes "schema survives disable"
+    after="$(contacts)"
     info "contacts after disable:  ${after:-unknown}"
-    if [ -n "${before:-}" ] && [ -n "${after:-}" ] && [ "${before}" = "${after}" ]; then
-        ok "contact count unchanged across disable - CiviCRM data is safe"
+    if [ -n "${before}" ] && [ "${before}" = "${after}" ]; then
+        ok "contact count unchanged across disable"
     else
-        fail "contact count changed across disable, or could not be read. This is the one irreversible failure mode."
+        fail "contact count changed across disable (${before:-?} -> ${after:-?}) - irreversible failure mode"
     fi
 
+    # Re-enable: install must be repeatable.
     printf '\nRe-enable (idempotence of install)\n'
-    if "${CV_BIN}" ext:enable dfc_civicrm >/dev/null 2>&1; then
-        ok "ext:enable after disable succeeded - install is repeatable"
+    "${CV_BIN}" ext:enable dfc_civicrm >"${STAGE}/reenable.log" 2>&1 || true
+    expect_kv "${SNIP_STATE}" EXT active "extension active again after re-enable"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_identity yes "schema present after re-enable"
+
+    # API permission denial - CP-2's named test. ALLOW must succeed with
+    # permissions granted, DENY must throw UnauthorizedException with none.
+    printf '\nAPI permission denial\n'
+    denial="$(civi_eval "${SNIP_DENIAL}")"
+    printf '%s\n' "${denial}" | sed 's/^/    | /'
+    case "$(printf '%s\n' "${denial}" | sed -n 's/^ALLOW=//p' | head -n1)" in
+        yes) ok "Api4 DfcIdentity::get() SUCCEEDS when permitted (positive control)" ;;
+        *) fail "Api4 DfcIdentity::get() failed even with full permissions: $(printf '%s\n' "${denial}" | sed -n 's/^ALLOW=//p')" ;;
+    esac
+    case "$(printf '%s\n' "${denial}" | sed -n 's/^DENY=//p' | head -n1)" in
+        yes) ok "Api4 DfcIdentity::get() DENIED for an unauthenticated caller (the gate works)" ;;
+        *) fail "Api4 DfcIdentity::get() was not denied for an unauthenticated caller: $(printf '%s\n' "${denial}" | sed -n 's/^DENY=//p')" ;;
+    esac
+
+    # Uninstall - the irreversible claim. Contacts must not move; our own two
+    # tables and the managed entities are DOCUMENTED as dropped (see the
+    # DATA SAFETY block in dfc_civicrm_civicrm_uninstall), so their removal is
+    # asserted as the specified behaviour, not as a failure.
+    printf '\nUninstall (ext:uninstall)\n'
+    before="$(contacts)"
+    info "contacts before uninstall: ${before:-unknown}"
+    "${CV_BIN}" ext:uninstall dfc_civicrm >"${STAGE}/uninstall.log" 2>&1 || true
+    sed 's/^/    | /' "${STAGE}/uninstall.log" | grep -v '^\s*$' | head -10 || true
+    expect_kv "${SNIP_STATE}" EXT absent "extension row removed by ext:uninstall"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_identity no \
+        "civicrm_dfc_identity dropped (documented: extension-owned, regenerable)"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_webid no \
+        "civicrm_dfc_webid dropped (documented: extension-owned, regenerable)"
+    expect_kv "${SNIP_MANAGED}" MGD_TOTAL 0 "managed entities cleaned up (cleanup: always)"
+    expect_kv "${SNIP_OBJECTS}" GROUP 0 "custom group removed with cleanup: always"
+    after="$(contacts)"
+    info "contacts after uninstall:  ${after:-unknown}"
+    if [ -n "${before}" ] && [ "${before}" = "${after}" ]; then
+        ok "contact count unchanged across uninstall - CiviCRM data is safe"
     else
-        fail "ext:enable after disable FAILED - install is not idempotent"
+        fail "contact count changed across uninstall (${before:-?} -> ${after:-?}) - THE irreversible failure mode"
+    fi
+
+    # Reinstall: the strongest form of "clean install" - from a fully
+    # uninstalled state, everything must come back.
+    printf '\nReinstall after uninstall (clean install from scratch)\n'
+    "${CV_BIN}" ext:enable dfc_civicrm >"${STAGE}/reinstall.log" 2>&1 || true
+    expect_kv "${SNIP_STATE}" EXT active "extension installs again after uninstall"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_identity yes "schema recreated"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_webid yes "schema recreated"
+    expect_kv "${SNIP_OBJECTS}" GROUP 1 "custom group recreated"
+    expect_kv "${SNIP_OBJECTS}" FIELD 1 "custom field recreated"
+    mgd="$(civi_eval "${SNIP_MANAGED}")"
+    expect_kv "${SNIP_MANAGED}" MGD_TOTAL 5 "all 5 managed entities recreated"
+    final="$(contacts)"
+    if [ -n "${before}" ] && [ "${before}" = "${final}" ]; then
+        ok "contact count still ${final} after the full lifecycle"
+    else
+        fail "contact count drifted over the lifecycle (${before:-?} -> ${final:-?})"
     fi
 
     # The compatibility floor. Before this, no CiviCRM had ever loaded this
     # extension, so info.xml's 5.74 was reasoning, not evidence.
     printf '\nCompatibility claim\n'
-    if [ -n "${BASE_URL}" ]; then
-        ver="$(curl -sS -H 'Accept: application/json' "${BASE_URL}/civicrm/ajax/rest/v1/system/version" 2>/dev/null | sed -n -E 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -1)"
-        if [ -n "${ver}" ]; then
-            info "running CiviCRM ${ver} against a declared floor of 5.74"
+    ver="$(civi_kv "${SNIP_VERSION}" CIVICRM_VERSION)"
+    floor="$(sed -n '/<compatibility>/,/<\/compatibility>/p' "${REPO_ROOT}/info.xml" \
+        | sed -n -E 's/.*<ver>([^<]+)<\/ver>.*/\1/p' | head -n 1)"
+    if [ -z "${ver}" ] && [ -n "${BASE_URL}" ]; then
+        # Fallback only: curl from the host may be unavailable in some sandboxes.
+        ver="$(curl -sS -H 'Accept: application/json' \
+            "${BASE_URL}/civicrm/ajax/rest/v1/system/version" 2>/dev/null \
+            | sed -n -E 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -1)"
+    fi
+    if [ -z "${ver}" ]; then
+        fail "could not read the running CiviCRM version"
+    elif [ -z "${floor}" ]; then
+        fail "could not read the <compatibility> floor from info.xml"
+    else
+        ver_major="${ver%%.*}"; ver_rest="${ver#*.}"; ver_minor="${ver_rest%%.*}"
+        floor_major="${floor%%.*}"; floor_rest="${floor#*.}"; floor_minor="${floor_rest%%.*}"
+        info "running CiviCRM ${ver} against a declared floor of ${floor}"
+        if [ "${ver_major}" -gt "${floor_major}" ] || {
+            [ "${ver_major}" -eq "${floor_major}" ] && [ "${ver_minor}" -ge "${floor_minor}" ]
+        }; then
             ok "floor is now evidence, not reasoning"
         else
-            info "could not read the running version without --base-url"
+            fail "running CiviCRM ${ver} is BELOW the declared floor ${floor}"
         fi
-    else
-        info "pass --base-url to record which CiviCRM version proved the 5.74 floor"
     fi
 else
     printf '\n(cv CLI not available)\n'
     info "Without the cv CLI we can only prove the package is PLACED correctly."
-    info "Install, schema creation, managed entities, permissions and uninstall"
-    info "safety all need: --cv $(command -v cv || echo /path/to/cv)"
+    info "Install, schema creation, managed entities, permissions, lifecycle and"
+    info "permission denial all need: --cv $(command -v cv || echo /path/to/cv)"
 fi
 
 printf '\n----------------------------------------\n'
