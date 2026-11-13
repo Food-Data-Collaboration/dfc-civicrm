@@ -102,12 +102,25 @@ return [
   // ---------------------------------------------------------------------
   // The `webId` cache field.
   //
-  // data_type String + input_type Text: CiviCRM has no dedicated URL custom
+  // data_type String + html_type Text: CiviCRM has no dedicated URL custom
   // field type. 'Url' is not in the allowed data_type list
   // (CRM_Core_BAO_CustomField::getDataType(): String, Int, Float, Money, Memo,
   // Date, Boolean, Link, File, ContactReference, EntityReference), and 'Link' is
   // deprecated. A 255-char String renders as a plain text box, which is the
   // honest representation of an IRI we do not dereference in the UI.
+  //
+  // FIELD NAMES ARE APIv4'S, NOT APIv3'S. This item used to declare
+  // 'input_type' => 'Text' and 'options' => ['maxlength' => 255], which is the
+  // APIv3 CustomField::create shape. Under params['version'] => 4 the managed
+  // system calls APIv4 CustomField::save, which rejects that declaration with
+  // "Mandatory values missing ... html_type" - and CRM_Core_ManagedEntities::
+  // insertNewEntity() only writes the civicrm_managed row AFTER a successful
+  // save, logging the failure to Civi::log() alone. The symptom was therefore
+  // silent: the group deployed, the field never appeared, no managed row
+  // existed, and nothing surfaced in cv output. CP-2's "managed custom-data
+  // creation" check caught it. Verified against CiviCRM 6.16.5 APIv4:
+  // html_type 'Text' + text_length 255 creates the field; there is no
+  // input_type or options[maxlength] key in the APIv4 field list.
   //
   // update: always  - machine-managed cache, so declaration changes must win.
   // cleanup: always - nothing authoritative is lost; see the notice above.
@@ -130,13 +143,11 @@ return [
           ['domain' => 'dfc_civicrm']
         ),
         'data_type' => 'String',
-        'input_type' => 'Text',
+        'html_type' => 'Text',
+        'text_length' => 255,
         'is_required' => FALSE,
         'is_searchable' => FALSE,
         'is_active' => TRUE,
-        'options' => [
-          'maxlength' => 255,
-        ],
       ],
       // Match on the parent group plus the field name. Without the parent,
       // the managed system can confuse fields of the same name in other groups.
