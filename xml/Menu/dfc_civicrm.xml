@@ -317,4 +317,16 @@
     <weight>940</weight>
   </item>
 
+  <item>
+    <path>civicrm/dfc/v2/organizations/physical-places/*</path>
+    <title>DFC PhysicalPlace</title>
+    <desc>Single persisted PhysicalPlace or nested GeoJSON resource. Pass the resource IRI as id; generated DFC /index suffix is not part of our extension-owned @id.</desc>
+    <page_callback>Civi\Dfc\Http\Page\DfcResourcePage</page_callback>
+    <access_callback>CRM_Core_Permission::checkMenu</access_callback>
+    <access_arguments>access dfc api</access_arguments>
+    <is_public>true</is_public>
+    <skipBreadCrumb>true</skipBreadCrumb>
+    <weight>941</weight>
+  </item>
+
 </menu>

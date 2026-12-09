@@ -209,6 +209,53 @@ final class ContactMapperTest extends TestCase
         self::assertSame('https://example.test/organizations/new-hill-farm', $relationship['organization']);
     }
 
+    public function testPhysicalPlaceGeoJsonPointAndPolygonFeaturesAreConvertedNotSilentlyDropped(): void
+    {
+        $ring = [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]];
+        $result = (new ContactMapper())->import([
+            '@id' => '#place',
+            '@type' => 'dfc-b:PhysicalPlace',
+            'dfc-b:name' => 'Local Delivery',
+            'dfc-b:hasGeoJsonFeature' => [
+                [
+                    '@id' => '#pickupPoint',
+                    '@type' => 'geojson:Feature',
+                    'geojson:geometry' => ['@type' => 'geojson:Point', 'geojson:coordinates' => [1, 2]],
+                    'geojson:properties' => ['name' => 'Pickup'],
+                ],
+                [
+                    '@id' => '#deliveryArea',
+                    '@type' => 'geojson:Feature',
+                    'geojson:geometry' => ['@type' => 'geojson:Polygon', 'geojson:coordinates' => [$ring]],
+                    'geojson:properties' => ['name' => 'Local Delivery', 'radiusKm' => '12km'],
+                ],
+            ],
+        ]);
+
+        self::assertCount(2, $result['geojson_features']);
+        self::assertSame('geojson:Point', $result['geojson_features'][0]['geojson:geometry']['@type']);
+        self::assertSame('geojson:Polygon', $result['geojson_features'][1]['geojson:geometry']['@type']);
+        self::assertSame(12.0, $result['geojson_features'][1]['geojson:properties']['radiusKm']);
+    }
+
+    public function testPhysicalPlaceGeneratedPlaceholderGeoJsonRemainsExplicitlyUnmapped(): void
+    {
+        $result = (new ContactMapper())->import([
+            '@type' => 'dfc-b:PhysicalPlace',
+            'dfc-b:name' => 'Pickup',
+            'dfc-b:hasGeoJsonFeature' => [[
+                '@id' => '#pickupPoint',
+                '@type' => 'geojson:Feature',
+                'geojson:geometry' => ['@type' => 'geojson:Point', 'geojson:coordinates' => ['PLACEHOLDER-longitude PLACEHOLDER-latitude']],
+            ]],
+        ]);
+
+        self::assertSame([], $result['geojson_features']);
+        $dispositions = array_values(array_filter($result['unmapped'], static fn(array $u): bool => $u['predicate'] === 'dfc-b:hasGeoJsonFeature'));
+        self::assertNotSame([], $dispositions);
+        self::assertTrue($dispositions[0]['value_retained'] ?? false);
+    }
+
     public function testPhysicalPlaceMainContactDoesNotReuseOrganizationRelationshipType(): void
     {
         $result = (new ContactMapper())->import([

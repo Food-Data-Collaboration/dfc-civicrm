@@ -124,7 +124,7 @@ SNIP_STATE=$(cat <<'PHP'
 $rows = CRM_Core_DAO::executeQuery("SELECT is_active FROM civicrm_extension WHERE full_name = 'dfc_civicrm'")->fetchAll();
 if (!$rows) { echo "EXT=absent\n"; }
 else { $r = (array) $rows[0]; echo "EXT=", ((string) $r["is_active"] === "1" ? "active" : "inactive"), "\n"; }
-foreach (["civicrm_dfc_identity", "civicrm_dfc_webid"] as $t) {
+foreach (["civicrm_dfc_identity", "civicrm_dfc_webid", "civicrm_dfc_resource"] as $t) {
   echo "TABLE_$t=", CRM_Core_DAO::checkTableExists($t) ? "yes" : "no", "\n";
 }
 PHP
@@ -335,6 +335,8 @@ if [ -n "${CV_BIN}" ] && [ -x "${CV_BIN}" ]; then
         "table civicrm_dfc_identity created by the entityType upgrader"
     expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_webid yes \
         "table civicrm_dfc_webid created by the entityType upgrader"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_resource yes \
+        "table civicrm_dfc_resource created by the entityType upgrader"
 
     # Managed entities: sa-007 declared these deterministically in managed/*.mgd.php.
     # CP-2's test name is "managed custom-data creation", so assert both the
@@ -385,6 +387,7 @@ if [ -n "${CV_BIN}" ] && [ -x "${CV_BIN}" ]; then
     fi
     expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_identity yes "schema intact after upgrade"
     expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_webid yes "schema intact after upgrade"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_resource yes "DfcResource schema intact after upgrade"
 
     # Disable. Tables must SURVIVE a disable (only uninstall drops them) and
     # contacts must not move.
@@ -396,6 +399,7 @@ if [ -n "${CV_BIN}" ] && [ -x "${CV_BIN}" ]; then
     expect_kv "${SNIP_STATE}" EXT inactive "extension deactivated by ext:disable"
     expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_identity yes "schema survives disable"
     expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_webid yes "schema survives disable"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_resource yes "DfcResource schema survives disable"
     after="$(contacts)"
     info "contacts after disable:  ${after:-unknown}"
     if [ -n "${before}" ] && [ "${before}" = "${after}" ]; then
@@ -438,6 +442,8 @@ if [ -n "${CV_BIN}" ] && [ -x "${CV_BIN}" ]; then
         "civicrm_dfc_identity dropped (documented: extension-owned, regenerable)"
     expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_webid no \
         "civicrm_dfc_webid dropped (documented: extension-owned, regenerable)"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_resource no \
+        "civicrm_dfc_resource dropped (documented: extension-owned DFC/GeoJSON resources)"
     expect_kv "${SNIP_MANAGED}" MGD_TOTAL 0 "managed entities cleaned up (cleanup: always)"
     expect_kv "${SNIP_OBJECTS}" GROUP 0 "custom group removed with cleanup: always"
     after="$(contacts)"
@@ -455,6 +461,7 @@ if [ -n "${CV_BIN}" ] && [ -x "${CV_BIN}" ]; then
     expect_kv "${SNIP_STATE}" EXT active "extension installs again after uninstall"
     expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_identity yes "schema recreated"
     expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_webid yes "schema recreated"
+    expect_kv "${SNIP_STATE}" TABLE_civicrm_dfc_resource yes "DfcResource schema recreated"
     expect_kv "${SNIP_OBJECTS}" GROUP 1 "custom group recreated"
     expect_kv "${SNIP_OBJECTS}" FIELD 1 "custom field recreated"
     mgd="$(civi_eval "${SNIP_MANAGED}")"

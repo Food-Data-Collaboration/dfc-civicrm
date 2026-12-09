@@ -88,7 +88,7 @@ The boundary that does exist:
 | Path | Rule |
 |---|---|
 | `Civi/` | PSR-4 root for `Civi\Dfc\`. Must stay identical to `composer.json`'s `autoload.psr-4` and to `info.xml`'s `<classloader><psr4 prefix="Civi\Dfc\"/>`. Three declarations of one fact; `info.xml` says so in a comment and `tests/phpunit/Identity/UriFactoryStabilityTest.php` will fail if they drift. |
-| `Civi/Api4/` | APIv4 entity classes for the two extension-owned tables. |
+| `Civi/Api4/` | APIv4 entity classes for the three extension-owned tables. |
 | `dfc_civicrm.php` | Hooks, permissions, settings. |
 | `schema/*.entityType.php` | Column and table declarations. **Never hand-write SQL**; DDL is derived from these by the `AutomaticUpgrader`. |
 | `managed/*.mgd.php` | Returns arrays of record definitions. `update`/`cleanup` policy per record is documented in `managed/README.md`; pick from that table or add a comment explaining a new case. |

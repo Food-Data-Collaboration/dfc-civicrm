@@ -56,6 +56,7 @@ final class RouteContractTest extends TestCase
         'organizations' => ['/organizations', '/organizations/{organizationId}'],
         'organizations/addresses' => '/organizations/{organizationId}/addresses',
         'organizations/physical-places' => '/organizations/{organizationId}/physical-places',
+        'organizations/physical-places/*' => '/organizations/{organizationId}/physical-places/{placeId}/index',
         'organizations/affiliated-to' => '/organizations/{organizationId}/affiliated-to',
         'organizations/social-medias' => '/organizations/{organizationId}/social-medias',
         'organizations/customer-categories' => '/organizations/{organizationId}/customer-categories',
@@ -309,9 +310,9 @@ final class RouteContractTest extends TestCase
 
         if ($missing !== []) {
             self::assertContains(
-                'Civi\Dfc\Http\Page\LdpContainer',
+                'Civi\Dfc\Http\Page\OrganizationResource',
                 array_values(array_unique($missing)),
-                'sanity: the shared container handler is expected among the not-yet-written classes'
+                'sanity: another known lane-3 handler remains not-yet-written'
             );
             self::markTestIncomplete(
                 sprintf(

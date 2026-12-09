@@ -126,7 +126,6 @@ JSON, true, flags: JSON_THROW_ON_ERROR));
             'dfc-b:hostedAt',
             'dfc-b:hasOption',
             'dfc-b:hasGeoJsonFeature',
-            'geojson:geometry',
         ] as $predicate) {
             self::assertContains($predicate, $predicates, $predicate);
         }

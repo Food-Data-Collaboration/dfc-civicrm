@@ -68,7 +68,7 @@ directory.
 | Path | What it is |
 |---|---|
 | `Civi/Dfc/V2/` | Protocol, identity, security, validation and export-policy services. The bulk of the code. |
-| `Civi/Api4/` | APIv4 entity classes for the two extension-owned tables. |
+| `Civi/Api4/` | APIv4 entity classes for the three extension-owned tables. |
 | `schema/` | `*.entityType.php`. Column and table declarations. **No SQL anywhere in this repository** — DDL is derived from these by the upgrader. |
 | `managed/` | Managed custom data and relationship types, reconciled on install/upgrade/uninstall. See `managed/README.md`. |
 | `xml/`, `templates/` | Routes and the admin settings form. |

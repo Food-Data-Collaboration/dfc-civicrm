@@ -11,10 +11,14 @@ Source-driven **mapping + explicitly-scoped insert/export** for the verified LWA
 - `ProductionTypeNormaliser`: exact shipped production values only; spec-only/missing values and unknown values remain `unmapped`; reviewed aliases must explicitly name an existing target; `SPEC_MISSING`, `BUILD_ONLY`, `BUILD_PRIMARY`, `BUILD_SECONDARY`.
 - `ValueNormaliser`: trim, list, scalar, email, phone/website preservation, optional floats, generated `PLACEHOLDER-*` / `${…}` rejection; no invented scheme, hostname, country code, DFC `dfc-pt:*` term or county.
 - `UnmappedReport`: scans DFC JSON-LD recursively; mapped, conditional, unsupported, out-of-scope and unknown predicates are not silently dropped.
+- `GeoJsonFeatureMapper` + `InvalidGeoJsonException`: validated **Point + Polygon** conversion for `PhysicalPlace.dfc-b:hasGeoJsonFeature`. Supports inline GeoJSON, DFC JSON-LD, DjangoLDP references + expanded `Feature` / `Point` / `Polygon` / `MultiPoint`, properties, polygon holes, closed rings, optional altitude, `radiusKm` in `12`, `12km`, `12 km`, or kilometre-word forms. Preserves properties; rejects generated `PLACEHOLDER-*`, invalid numeric/range input, unclosed/short polygons, placeholder radius, unsupported geometry, `bbox`, `crs`, and unsupported fields. `toDjangoLdp()` expands to `Feature` + geometry + per-ring `MultiPoint`; `exportFeature()` emits standards GeoJSON.
+- `DfcResourceShape` + `DfcResourceRepository` + `GeoJsonFeaturePersistence`: raw conforming JSON-LD persistence in extension-owned `civicrm_dfc_resource`; atomic **CREATE + READ**; **PhysicalPlace + required Address + `hasAddress` + `hasGeoJsonFeature` + Feature + Point/Polygon + per-ring `MultiPoint` + LDP container**; `radiusKm`, properties, holes; Point + Polygon restricted writer. No matching, update/merge, silent replacement, conflict resolution, reconciliation, non-Point/Polygon restricted-writer support. Raw repository accepts verified in-scope + GeoJSON nodes only; product/order rejected.
+- `DfcJsonLdSerializer` + `DfcReleaseContext`: canonical JSON-LD + LDP Basic Container output; release-scoped `@context`, no hardcoded DFC version; content type `application/ld+json; charset=UTF-8`.
+- `DfcResourcePage` + `LdpContainer`: read-only JSON-LD + container endpoints on contract `organizations/physical-places` + nested PhysicalPlace route; `x-dfc-version` required; access permission checks. **Not full HTTP conformance:** no invalid OIDC, read-policy, POST/PUT/PATCH/DELETE, full contract route, or CORS implementation claimed.
 - `CiviCrmContactPersistence`: explicitly-scoped **atomic insert + export** through CiviCRM APIv4 for one NEW Contact + supplied address/phone/email/website rows. Registered verified custom fields can be passed explicitly; no matching, update, merge, replacement, deletion or conflict resolution. Opt-in `$regionTarget` writes/reads one verified LWA Region field; contradictory region values or a region without an explicitly chosen target are rejected, not silently discarded. CiviCRM permissions are caller-controlled.
 - `tests/conformance/CiviCrmContactRoundTripTest`: real CiviCRM **DFC JSON-LD → insert → export → DFC re-import → normalized canonical comparison**, including opt-in `Cymru` Region round trip; disposable contacts are deleted and contact invariant restored. Organization + Person pure round trips are in unit tests.
 - CP-4 **direction contract** for `dfc-b:hasMainContact`. The verified `DFC_Main_Contact_Of` relationship type has `contact_id_a=Person`, `contact_id_b=Organization`, `name_a_b`, `name_b_a`. Organization `hasMainContact` uses `name_b_a`; Person inverse is `dfc-b:mainContactOf`. Persistence/registry wiring is not implemented.
-- Explicit dispositions for `dfc-b:hasType`, `affiliatedTo`, `turnoverBand`, `what3words`, session scheduling, session places/shipping, GeoJSON, product/order. Conditional fields are **not** claimed as lossless.
+- Remaining explicit dispositions for `dfc-b:hasType`, `affiliatedTo`, `turnoverBand`, `what3words`, session scheduling, session places/shipping, non-Point/Polygon GeoJSON, product/order. Conditional fields are **not** claimed as lossless.
 
 ## LWA fields verified in shipped `lwa-fdc`
 
@@ -26,9 +30,9 @@ Stable custom group + field names are runtime lookups, **not numeric IDs**. Cond
 
 ## Deliberately not implemented
 
-No LWA schema changes; no LWA-owned field created; no turnover/what3words/affiliation/session/shipping/GeoJSON invention; no silent merge or overwrite; no product/order; no numeric Civi ID or invented public IRI output; no comma-guessing for address-line boundaries; no `state_province`→`region` conflation; no production-type fuzzy match; no OIDC shortcut.
+No LWA schema changes; no LWA-owned field created; no turnover/what3words/affiliation/session/shipping invention; no invented coordinates; no silently discarding unsupported GeoJSON; no silent merge or overwrite; no product/order; no numeric Civi ID or invented public IRI output; no comma-guessing for address-line boundaries; no `state_province`→`region` conflation; no production-type fuzzy match; no OIDC shortcut.
 
-**Not yet:** contact reconciliation/provenance, matching, conflict resolution, update/merge/overwrite, canonical selection beyond explicit region target, HTTP/LDP resource wiring, CORS (BLK-021), WebID public access (BLK-019), CP-4 session/present full CP-4, CP-5, CP-6, CP-7. The tested **create/export** path does not claim full rebuilt extension or complete CP-3.
+**Not yet:** contact reconciliation/provenance, matching, conflict resolution, update/merge/overwrite, canonical selection beyond explicit region target, full HTTP/LDP conformance, CORS (BLK-021), WebID public access (BLK-019), CP-4 session/present full CP-4, CP-5, CP-6, CP-7. The tested **create/export** path does not claim full rebuilt extension or complete CP-3.
 
 ## Tests
 
@@ -37,6 +41,6 @@ phpunit tests/phpunit/Mapping
 phpunit --testsuite unit
 ```
 
-Current mapping tests: 31 tests / 448 assertions. Full baseline before this change: 1,137 tests + 1 incomplete; after this change: 1,168 tests + 1 incomplete (5,645 assertions total).
+Current mapping tests: 57 tests / 494 assertions. Full suite currently: 1,194 tests + 1 pre-existing incomplete; original repo baseline was 1,137 tests + 1 incomplete.
 
 **Source references:** `dfc-onboarding-mapping/out/onboarding-sequence`; generated `mapping-report.md`; DFC connector `php-connector`; `RelationshipType_DFC.mgd.php`; `CustomGroup_DFCIdentity.mgd.php`; PRD-002 CP-3/CP-4.

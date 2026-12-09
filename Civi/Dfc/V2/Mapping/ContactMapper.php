@@ -47,6 +47,7 @@ final class ContactMapper
             'relationships' => [],
             'unmapped' => [],
             'conditional' => [],
+            'geojson_features' => [],
         ];
 
         if ($isPerson) {
@@ -113,6 +114,33 @@ final class ContactMapper
             $result['addresses'][] = $address;
             if ($result['address'] === []) {
                 $result['address'] = $address;
+            }
+        }
+
+        // GeoJSON Feature(s) on PhysicalPlace. Conversion validation is separate
+        // from source preservation; invalid/generated placeholders remain in
+        // `unmapped`, not silently treated as coordinates. Persistence is not
+        // claimed until an extension-owned or verified target is selected.
+        if ($isPhysicalPlace && isset($node['dfc-b:hasGeoJsonFeature'])) {
+            $geoJsonMapper = new GeoJsonFeatureMapper();
+            foreach (ValueNormaliser::list($node['dfc-b:hasGeoJsonFeature']) as $featureRef) {
+                if (!is_array($featureRef)) {
+                    $result['unmapped'][] = ['predicate' => 'dfc-b:hasGeoJsonFeature', 'reason' => 'Feature must be an object or resolvable reference.'];
+                    continue;
+                }
+                $featureNode = $this->resolveReference($featureRef, $nodesById);
+                try {
+                    $graph = array_values(array_filter($nodesById, 'is_array'));
+                    $graph[] = $node;
+                    $result['geojson_features'][] = $geoJsonMapper->importFeature($featureNode, $graph);
+                } catch (InvalidGeoJsonException $e) {
+                    $result['unmapped'][] = [
+                        'predicate' => 'dfc-b:hasGeoJsonFeature',
+                        'reason' => $e->getMessage(),
+                        'value_retained' => true,
+                        'source_id' => isset($featureNode['@id']) ? (string) $featureNode['@id'] : null,
+                    ];
+                }
             }
         }
 

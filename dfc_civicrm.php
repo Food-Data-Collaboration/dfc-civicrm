@@ -95,7 +95,8 @@ function dfc_civicrm_civicrm_version(): array
  * declarative and is applied by the framework:
  *
  *   - schema/*.entityType.php + the CiviMix\Schema\DfcCivicrm\AutomaticUpgrader
- *     declared in info.xml create civicrm_dfc_identity and civicrm_dfc_webid.
+ *     declared in info.xml create civicrm_dfc_identity, civicrm_dfc_webid,
+ *     and civicrm_dfc_resource.
  *   - managed/*.mgd.php create the custom group/field and relationship types.
  *   - xml/Menu/dfc_civicrm.xml is loaded by the menu-xml@1 mixin.
  *
@@ -140,10 +141,14 @@ function dfc_civicrm_civicrm_enable(): void
  * extension destroys those records.
  *
  * What uninstall DOES touch, and only this:
- *   1. The two extension-owned tables (civicrm_dfc_identity,
- *      civicrm_dfc_webid), via the AutomaticUpgrader declared in info.xml.
- *      These hold only DFC identity bookkeeping and may be regenerated from a
- *      re-import, so dropping them loses no CiviCRM data.
+ *   1. The three extension-owned tables (civicrm_dfc_identity,
+ *      civicrm_dfc_webid, civicrm_dfc_resource), via the AutomaticUpgrader
+ *      declared in info.xml.
+ *      The first two hold DFC identity bookkeeping and may be regenerated from
+ *      a re-import. `civicrm_dfc_resource` holds extension-owned DFC + GeoJSON
+ *      data and is NOT contact data, but uninstalling removes it; export or
+ *      back it up first if it cannot be regenerated. CiviCRM contacts,
+ *      addresses, phones, emails, websites and LWA custom fields are untouched.
  *   2. The managed custom group / custom field and managed relationship types
  *      declared in managed/*.mgd.php, with cleanup mode "always".
  *      The webId custom field is a CACHE (see

@@ -145,7 +145,7 @@ inside the handler that performs the write. This is the reason
 documented.
 
 **Disabling or uninstalling the extension never deletes, merges or hides
-underlying CiviCRM contacts.** Only the extension's own two tables and its own
+underlying CiviCRM contacts.** Only the extension's own three tables and its own
 managed custom data are affected
 (`dfc_civicrm_civicrm_uninstall()`). Uninstalling an API extension must not be
 able to destroy a CRM's customer data.

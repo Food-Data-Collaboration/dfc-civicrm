@@ -76,6 +76,45 @@ agree, because a comment stating the invariant did not prevent the drift.
 
 ### Added
 
+- **Validated GeoJSON Feature conversion.** `GeoJsonFeatureMapper` +
+  `InvalidGeoJsonException`; `PhysicalPlace.dfc-b:hasGeoJsonFeature`; supported
+  **Point + Polygon**; inline GeoJSON + DFC JSON-LD + DjangoLDP referenced
+  geometry (`Feature`, `Point`, `Polygon`, `MultiPoint`, LDP coordinate
+  containers); polygon holes + ring closure + range checks + optional altitude;
+  preserved properties; optional `radiusKm` (numeric / `12km` / `12 km` /
+  kilometre forms, normalized to km); canonical DFC round trip; standards
+  GeoJSON export; `toDjangoLdp()` expansion into Feature + geometry +
+  `MultiPoint` per ring. Rejects generated `PLACEHOLDER-*`, `${…}`, invalid
+  numeric coordinates, unsupported/malformed geometry, unclosed/short rings,
+  invalid `radiusKm`, `bbox`, `crs`, and unsupported fields; invalid source
+  remains explicitly `unmapped`, not silently dropped. Conversion + restricted
+  Point/Polygon persistence are provided separately. Unit + conversion
+  conformance tests; conversion checked against live DjangoLDP reference
+  `geofeatures/1` (Point) and `geofeatures/2` (Polygon) without modifying that
+  instance.
+
+- **Extension-owned `DfcResource`, conforming JSON-LD/LDP serialization, and
+  GeoJSON persistence.** `civicrm_dfc_resource`; `DfcResource` APIv4 +
+  `CRM_Dfc_DAO_DfcResource`; `DfcResourceRepository`; `DfcResourceShape`;
+  `GeoJsonFeaturePersistence`; `DfcJsonLdSerializer`; `DfcReleaseContext`;
+  `DfcResourcePage`; `LdpContainer`; `CRM_Dfc_Upgrader` revision
+  `202612090001`. Create + read raw verified in-scope DFC JSON-LD + GeoJSON
+  resources; atomic `PhysicalPlace` + `Address` + `hasAddress` +
+  `hasGeoJsonFeature` + `Feature` + `Point` / `Polygon` + per-ring `MultiPoint`
+  + LDP container + `radiusKm` + properties + holes; `Point` / `Polygon`
+  restricted writer. Conforming single-node + `@graph` + LDP Basic Container
+  output with canonical JSON + release-scoped `@context`, `@id`, `@type`;
+  `application/ld+json`. Read routes `organizations/physical-places` +
+  nested PhysicalPlace + Feature/GeoJSON references under it; `x-dfc-version`;
+  `checkMenu` + `access dfc api`. `civicrm_dfc_resource` installed/upgraded/
+  disabled/uninstalled/reinstalled in CP-2; real CiviCRM conformance test
+  `DfcGeoJsonResourceConformanceTest` covers Point + Polygon + re-import +
+  serialization + cleanup. No LWA schema changes.
+  **Still not claimed:** matching, reconciliation, provenance,
+  update/merge/replace, conflict resolution, canonical selection, non-Point/
+  Polygon restricted writing, full HTTP/LDP + OIDC + read-policy + POST/PUT/
+  PATCH/DELETE + CORS conformance, product/order.
+
 - **Source-driven DFC/LWA mapping core + explicitly-scoped persistence.**
   `Civi/Dfc/V2/Mapping/` now contains a tested registry and converter for
   verified Organization/Person, address, phone, email, website, conditional
@@ -95,8 +134,9 @@ agree, because a comment stating the invariant did not prevent the drift.
   `state_province`→`region` conflation.
   **Not claimed:** matching, reconciliation, provenance, update/merge/overwrite,
   conflict resolution, canonical selection, full live `hasType`, full CP-4,
-  HTTP/LDP wiring, session/shipping scheduling, GeoJSON, invented DFC terms,
-  product/order, silent conflict resolution. `Organisation_Data`,
+  HTTP/LDP conformance, session/shipping scheduling,
+  non-Point/Polygon GeoJSON, invented DFC terms, product/order,
+  silent conflict resolution. `Organisation_Data`,
   `Farm_or_Project_Data_Individual_membership_`, `Individual_Data`, and
   `Search_fields` verified targets are checked against shipped `lwa-fdc` SQL
   and CiviCRM schema; runtime adapter checks still require active supported

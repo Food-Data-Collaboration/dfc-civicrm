@@ -92,8 +92,9 @@
   <comments>
     Exposes DFC v2 over HTTP (JSON-LD, LDP containers, WebID/TypeIndex
     discovery and the DFC Identity Service) and persists DFC semantic
-    identifiers and WebIDs in two extension-owned tables
-    (civicrm_dfc_identity, civicrm_dfc_webid).
+    identifiers, WebIDs, verified in-scope JSON-LD + GeoJSON resources in three
+    extension-owned tables
+    (civicrm_dfc_identity, civicrm_dfc_webid, civicrm_dfc_resource).
 
     Out of scope, permanently for now: Order, OrderLine and every product
     class. Those surfaces return a deterministic unsupported-resource error

@@ -122,6 +122,11 @@ final class UnmappedReport
                 }
             }
 
+            if ($key === 'dfc-b:hasGeoJsonFeature') {
+                // ContactMapper validates + converts (or explicitly retains as
+                // unmapped) this subtree; don't duplicate nested GeoJSON keys.
+                continue;
+            }
             self::walk($child, $classForKeys, $findings);
         }
     }

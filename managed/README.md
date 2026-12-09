@@ -66,7 +66,7 @@ Notes that bit us and will bite the next person:
 
 ## What is *not* here, and why
 
-* **No SQL.** The two extension-owned tables are created and dropped by
+* **No SQL.** The three extension-owned tables are created and dropped by
   `CiviMix\Schema\DfcCivicrm\AutomaticUpgrader` (declared in `info.xml`), which
   derives the DDL from `schema/*.entityType.php`.
 * **No DAO classes here.** The DAOs do exist - at `CRM/Dfc/DAO/` - but they are
