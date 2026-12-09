@@ -374,7 +374,11 @@ if [ -n "${CV_BIN}" ] && [ -x "${CV_BIN}" ]; then
     printf '\nUpgrade (ext:upgrade-db)\n'
     "${CV_BIN}" ext:upgrade-db >"${STAGE}/upgrade.log" 2>&1 || true
     sed 's/^/    | /' "${STAGE}/upgrade.log" | grep -v '^\s*$' | head -10 || true
-    if grep -qiE 'error|exception|fatal' "${STAGE}/upgrade.log"; then
+    # CiviCRM/CMS plugins can emit `[PHP Deprecation]`, `[PHP User Notice]`,
+    # etc. on an otherwise successful upgrade. Words such as `$preview_errors`
+    # in those runtime notices are not extension failures. Scan only non-[PHP]
+    # output for actual errors; schema checks below remain independently strict.
+    if grep -v '^\[PHP' "${STAGE}/upgrade.log" | grep -qiE 'error|exception|fatal'; then
         fail "ext:upgrade-db reported an error - output above"
     else
         ok "ext:upgrade-db completed without error"

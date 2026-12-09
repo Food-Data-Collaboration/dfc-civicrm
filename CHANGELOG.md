@@ -74,6 +74,35 @@ agree, because a comment stating the invariant did not prevent the drift.
 
 ## [Unreleased]
 
+### Added
+
+- **Source-driven DFC/LWA mapping core + explicitly-scoped persistence.**
+  `Civi/Dfc/V2/Mapping/` now contains a tested registry and converter for
+  verified Organization/Person, address, phone, email, website, conditional
+  `Region`, `hasType`, `hasMainContact`, `PhysicalPlace`, `VirtualPlace`, and
+  production-type source fields; conservative value normalisation; org/farm
+  context resolution; verified `DFC_Main_Contact_Of` direction;
+  generated-placeholder rejection; explicit `unmapped`, `map_conditional`,
+  `needs_lwa_field`, `needs_decision`, and `out_of_scope` dispositions;
+  `dfc-b:Enterprise` → `dfc-b:Organization` alias handling; and
+  `CiviCrmContactPersistence`. The persistence class atomically inserts one NEW
+  contact + supplied address/phone/email/website rows through APIv4 and exports
+  it to DFC JSON-LD; conformance tests verify normalized DFC round trip and
+  cleanup. Registered verified custom fields can be passed explicitly; no LWA
+  schema changes. Opt-in `$regionTarget` writes/reads one verified Region field;
+  a supplied region without `$regionTarget`, contradictory region values, or a
+  `$regionTarget` outside verified Region fields is rejected; no
+  `state_province`→`region` conflation.
+  **Not claimed:** matching, reconciliation, provenance, update/merge/overwrite,
+  conflict resolution, canonical selection, full live `hasType`, full CP-4,
+  HTTP/LDP wiring, session/shipping scheduling, GeoJSON, invented DFC terms,
+  product/order, silent conflict resolution. `Organisation_Data`,
+  `Farm_or_Project_Data_Individual_membership_`, `Individual_Data`, and
+  `Search_fields` verified targets are checked against shipped `lwa-fdc` SQL
+  and CiviCRM schema; runtime adapter checks still require active supported
+  CiviCRM. Source inventory: `DFC-field-mapping-summary.md` +
+  `LWA-field-mapping-report.md`.
+
 ### Fixed
 
 - **The extension could not be enabled on a real CiviCRM instance.** The first
