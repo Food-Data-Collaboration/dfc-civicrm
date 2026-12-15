@@ -77,6 +77,24 @@ final class DfcPath
     }
 
     /**
+     * A path inside the `@graph` array.
+     *
+     * The `@` is the one exception to {@see validateToken()}, and it is not an
+     * exception for caller data: `@graph` is a JSON-LD keyword, a fixed literal. The
+     * tokens AFTER it — the index and the predicate — are still client-derived and
+     * still validated, so the no-string-constructor guarantee is unchanged.
+     *
+     * Without this method the path for a graph member would render as
+     * `/graph/0/id`, naming a key the document does not contain. A diagnostic that
+     * points at the wrong path is worse than one with no path, because it sends the
+     * client looking for a typo that is not there.
+     */
+    public static function fromGraph(string ...$tokens): self
+    {
+        return new self(['@graph', ...self::validateAll($tokens)]);
+    }
+
+    /**
      * @param list<string> $tokens
      */
     public static function fromList(array $tokens): self

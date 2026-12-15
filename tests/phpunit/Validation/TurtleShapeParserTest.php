@@ -98,18 +98,38 @@ final class TurtleShapeParserTest extends TestCase
         self::assertFalse($shape->appliesTo([], 'https://example.org/shapes/other'));
     }
 
-    public function testAShapeTargetingNothingIsRefused(): void
+    public function testAShapeWithNoTargetIsSkippedAndRecordedRatherThanRefused(): void
     {
-        // A shape with no target can never apply, so it can only be a mistake.
-        $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessageMatches('/targets nothing/');
-
-        $this->parser->parse(<<<'TTL'
+        // SHACL applies a shape only to its targets, so a shape with neither
+        // sh:targetClass nor sh:targetNode is never applied to a document. Upstream
+        // LinkML emits exactly that for abstract classes (`linkml#Facet`), and
+        // refusing the file would make the real DFC shapes unloadable. It is
+        // recorded instead, so "my shape was ignored" stays visible.
+        $set = $this->parser->parse(<<<'TTL'
             @prefix sh: <http://www.w3.org/ns/shacl#> .
             @prefix ex: <https://example.org/shapes/> .
             ex:S a sh:NodeShape ;
                 sh:property [ sh:path ex:field ] .
             TTL);
+
+        self::assertTrue($set->isEmpty(), 'A graph of only untargeted shapes validates nothing, so it is empty.');
+        self::assertSame(['https://example.org/shapes/S'], $set->untargetedShapes());
+    }
+
+    public function testAnUntargetedShapeDoesNotHideATargetedOne(): void
+    {
+        $set = $this->parser->parse(<<<'TTL'
+            @prefix sh: <http://www.w3.org/ns/shacl#> .
+            @prefix ex: <https://example.org/shapes/> .
+            ex:Abstract a sh:NodeShape ;
+                sh:property [ sh:path ex:field ] .
+            ex:Concrete a sh:NodeShape ;
+                sh:targetClass ex:Thing ;
+                sh:property [ sh:path ex:field ] .
+            TTL);
+
+        self::assertSame(1, $set->count());
+        self::assertSame(['https://example.org/shapes/Abstract'], $set->untargetedShapes());
     }
 
     // -- Constraints ----------------------------------------------------------

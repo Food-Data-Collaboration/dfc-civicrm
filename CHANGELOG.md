@@ -76,6 +76,44 @@ agree, because a comment stating the invariant did not prevent the drift.
 
 ### Added
 
+- **Protected Organization and Person create/read (CP-3).**
+  `OrganizationResource` + `PersonResource` + shared
+  `ProtectedContactResourceSupport`; `CiviCrmContactPipelineFactory` wiring
+  authenticate → JSON-LD parse → DFC type/schema → SHACL → identity resolution
+  → authorization; `DfcTypeSchemaStage`, `IdentityResolutionStage`,
+  `AuthorizationStage`; `CiviCrmPermissionCheckerInterface` +
+  `CiviCrmPermissionChecker` + `DenyAllCiviCrmPermissions`;
+  `ServerAuthorizationHeaderSource`; `OidcSettings` +
+  `DfcOidcBearerAuthenticatorFactory`; `SemanticIdConflictException`. Both
+  resources require `x-dfc-version` on every method, build the document through
+  the one serializer (canonical bytes, release-scoped `@context`, absolute
+  `@id`), and check required CiviCRM permissions per request
+  (`access dfc api`, then `read`/`write dfc data`) rather than trusting the
+  route's `checkMenu`. Semantic identifiers live in `civicrm_dfc_identity`
+  (`semantic_id`, `entity_table`, `entity_id`, `dfc_type`) with a unique index,
+  so a re-applied Organization or Person is a **409
+  `semantic_id_conflict`** — never a match, update, merge or silent second row.
+  The conflict check runs *after* authorization so the endpoint is not an
+  existence oracle, and `CiviCrmContactPersistence::assertSemanticIdAvailable()`
+  repeats it inside the write transaction so a conflict cannot leave a contact
+  behind.
+  **Verified live** (CiviCRM 6.16.5): Person create → export → reapply refused;
+  Organization + `dfc-b:hasMainContact` + inverse `dfc-b:mainContactOf` →
+  reapply refused; wire output carries the DFC 2.0.0 `@context`; identity rows
+  and contact count restored to 4510 non-deleted contacts (7980 raw
+  `civicrm_contact` rows, unchanged) / 0 identity rows / 0 resources
+  afterwards. 26-case hermetic contract matrix
+  (`Cp3PipelineContractTest`) covers wrong issuer/audience, expiry, `nbf`,
+  `alg: none`, HMAC-with-public-key confusion, altered signature, unknown
+  `kid`, malformed and absent credentials, insufficient scope, a revoked
+  CiviCRM permission, and hostile documents (Product/Order, unknown type,
+  missing `@id`/`@type`, placeholder and document-local identifiers, missing
+  main contact) asserting that no rejection leaves a context that permits
+  mutation.
+  **Still not claimed:** matching/reconciliation, update/merge/replace, conflict
+  resolution, HTTP end-to-end with a live IdP, upstream SHACL conformance,
+  multiple audiences, browser CORS.
+
 - **Validated GeoJSON Feature conversion.** `GeoJsonFeatureMapper` +
   `InvalidGeoJsonException`; `PhysicalPlace.dfc-b:hasGeoJsonFeature`; supported
   **Point + Polygon**; inline GeoJSON + DFC JSON-LD + DjangoLDP referenced
@@ -145,6 +183,23 @@ agree, because a comment stating the invariant did not prevent the drift.
 
 ### Fixed
 
+- **A role configured for two surfaces silently lost the first one.**
+  `ScopePermissionRegistry::withRoleGrant()` replaced a role's whole grant list,
+  so `withRoleGrant('writer', WRITE_DATA, ORGANIZATION)` followed by
+  `withRoleGrant('writer', WRITE_DATA, PERSON)` left only the Person grant. The
+  resulting 403 blamed the token for a configuration bug. Role grants are now
+  additive (a repeated permission/surface pair is a no-op); scope grants keep
+  replace semantics deliberately, because a shipped scope row is a default a
+  deployment may want to narrow.
+- **A request with no `Authorization` header could read another request's.**
+  `ServerAuthorizationHeaderSource` treated an explicitly empty server array as
+  "use `$_SERVER`", so a test — or a caller that had already collected one
+  request's headers — could not express an anonymous request. `null` now means
+  the globals and `[]` means this request carried nothing.
+- **Several configured OIDC audiences were silently halved.** The factory used
+  the first configured audience, which half-configures authentication without
+  any log line. `OidcSettings` now refuses more than one distinct audience, and
+  refuses a non-HTTPS issuer at configuration time instead of at request time.
 - **The extension could not be enabled on a real CiviCRM instance.** The first
   live install died at `cv ext:enable` with
   `Class "CRM_Dfc_DAO_DfcIdentity" not found`. `schema/*.entityType.php`

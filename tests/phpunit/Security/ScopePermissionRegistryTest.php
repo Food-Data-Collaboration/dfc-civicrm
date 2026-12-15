@@ -257,6 +257,35 @@ final class ScopePermissionRegistryTest extends TestCase
         self::assertTrue($admin->allows(DfcPermission::ADMINISTER));
     }
 
+    public function testAConfiguredRoleCanHoldTwoSurfacesAtOnce(): void
+    {
+        // Additive, unlike withScopeGrant(). The earlier replace semantics meant the second
+        // call silently dropped the first, and the resulting 403 blamed the token.
+        $registry = $this->registry
+            ->withRoleGrant('dfc-writer', DfcPermission::WRITE_DATA, DfcSurface::ORGANIZATION)
+            ->withRoleGrant('dfc-writer', DfcPermission::WRITE_DATA, DfcSurface::PERSON);
+
+        $grant = $registry->grantsFor($this->claims([], ['dfc-writer']));
+
+        self::assertTrue($grant->allowsOn(DfcSurface::ORGANIZATION, DfcAction::WRITE));
+        self::assertTrue($grant->allowsOn(DfcSurface::PERSON, DfcAction::WRITE));
+    }
+
+    public function testTheSameRoleGrantTwiceIsOneGrant(): void
+    {
+        $registry = $this->registry
+            ->withRoleGrant('dfc-writer', DfcPermission::WRITE_DATA, DfcSurface::ORGANIZATION)
+            ->withRoleGrant('dfc-writer', DfcPermission::WRITE_DATA, DfcSurface::ORGANIZATION);
+
+        self::assertSame([
+            [
+                'permission' => DfcPermission::WRITE_DATA->value,
+                'surface' => DfcSurface::ORGANIZATION->value,
+                'note' => 'Configured by the deployment.',
+            ],
+        ], $registry->grantsFor($this->claims([], ['dfc-writer']))->toArray()['granted']);
+    }
+
     public function testWriteImpliesReadAndAdministerImpliesEverything(): void
     {
         // The implication graph, stated once in DfcPermission and asserted here so a

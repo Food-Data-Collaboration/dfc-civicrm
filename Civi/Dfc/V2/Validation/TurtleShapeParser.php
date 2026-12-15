@@ -732,6 +732,7 @@ final class TurtleShapeParser
     private function interpret(): ShaclShapeSet
     {
         $shapes = [];
+        $untargeted = [];
 
         foreach ($this->triples as $subject => $statements) {
             $byPredicate = self::indexByPredicate($statements);
@@ -740,10 +741,36 @@ final class TurtleShapeParser
                 continue;
             }
 
+            // SHACL applies a shape only to its TARGETS. A node shape with
+            // neither sh:targetClass nor sh:targetNode is therefore not applied
+            // to a document at all — it is a reusable shape for another shape to
+            // reference. Upstream LinkML emits exactly that for abstract classes
+            // (`linkml#Facet`), so refusing the whole file would make the real
+            // DFC shapes unloadable.
+            //
+            // Skipping is safe HERE and only here: this subset does not implement
+            // sh:node / sh:qualifiedValueShape / sh:or, so no other shape can
+            // reference an untargeted one. If a referencing constraint is ever
+            // implemented, this branch must keep the shape instead of dropping it.
+            // The IRIs are recorded so "my shape was ignored" is visible rather
+            // than silent.
+            if (!$this->hasTarget($byPredicate)) {
+                $untargeted[] = $subject;
+
+                continue;
+            }
+
             $shapes[] = $this->buildNodeShape($subject, $byPredicate);
         }
 
-        return new ShaclShapeSet($shapes, $this->prefixes, $this->ignoredAnnotations);
+        return new ShaclShapeSet($shapes, $this->prefixes, $this->ignoredAnnotations, $untargeted);
+    }
+
+    /** @param array<string, list<array<string, mixed>>> $byPredicate */
+    private function hasTarget(array $byPredicate): bool
+    {
+        return $this->termsFor($byPredicate, 'sh:targetClass') !== []
+            || $this->termsFor($byPredicate, 'sh:targetNode') !== [];
     }
 
     /**

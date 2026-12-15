@@ -310,7 +310,7 @@ final class RouteContractTest extends TestCase
 
         if ($missing !== []) {
             self::assertContains(
-                'Civi\Dfc\Http\Page\OrganizationResource',
+                'Civi\Dfc\Http\Page\PhoneNumberResource',
                 array_values(array_unique($missing)),
                 'sanity: another known lane-3 handler remains not-yet-written'
             );

@@ -42,17 +42,27 @@ final class ShaclShapeSet
     /** @var list<string> */
     private readonly array $ignoredAnnotations;
 
+    /** @var list<string> */
+    private readonly array $untargetedShapes;
+
     /**
      * @param list<ShaclNodeShape>  $shapes
      * @param array<string, string> $prefixes
      * @param list<string>          $ignoredAnnotations Prefixes whose predicates were
      *                                                  read and discarded.
+     * @param list<string>          $untargetedShapes   Node shapes with no target, which
+     *                                                  SHACL never applies to a document.
      */
-    public function __construct(array $shapes, array $prefixes = [], array $ignoredAnnotations = [])
-    {
+    public function __construct(
+        array $shapes,
+        array $prefixes = [],
+        array $ignoredAnnotations = [],
+        array $untargetedShapes = []
+    ) {
         $this->shapes = array_values($shapes);
         $this->prefixes = $prefixes;
         $this->ignoredAnnotations = array_values($ignoredAnnotations);
+        $this->untargetedShapes = array_values($untargetedShapes);
     }
 
     /**
@@ -69,6 +79,7 @@ final class ShaclShapeSet
         $shapes = [];
         $prefixes = [];
         $ignored = [];
+        $untargeted = [];
 
         foreach ($sets as $set) {
             foreach ($set->shapes as $shape) {
@@ -80,9 +91,10 @@ final class ShaclShapeSet
             // IRIs they were not written against.
             $prefixes += $set->prefixes;
             $ignored = [...$ignored, ...$set->ignoredAnnotations];
+            $untargeted = [...$untargeted, ...$set->untargetedShapes];
         }
 
-        return new self($shapes, $prefixes, $ignored);
+        return new self($shapes, $prefixes, $ignored, $untargeted);
     }
 
     /** @return list<ShaclNodeShape> */
@@ -119,5 +131,19 @@ final class ShaclShapeSet
     public function count(): int
     {
         return count($this->shapes);
+    }
+
+    /**
+     * Node shapes with no target, which SHACL never applies to a document.
+     *
+     * Recorded rather than silently dropped so an operator can tell an upstream
+     * abstract class (expected: LinkML emits `linkml#Facet` this way) from a shape
+     * whose `sh:targetClass` was lost in a bad edit.
+     *
+     * @return list<string>
+     */
+    public function untargetedShapes(): array
+    {
+        return array_values($this->untargetedShapes);
     }
 }

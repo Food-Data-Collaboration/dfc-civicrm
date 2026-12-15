@@ -6,8 +6,11 @@ namespace Civi\Dfc\V2\Mapping;
 
 use Civi\Api4\Address;
 use Civi\Api4\Contact;
+use Civi\Api4\DfcIdentity;
 use Civi\Api4\Email;
 use Civi\Api4\Phone;
+use Civi\Api4\Relationship;
+use Civi\Api4\RelationshipType;
 use Civi\Api4\Website;
 
 /**
@@ -74,8 +77,13 @@ final class CiviCrmContactPersistence
      *
      * @param array<string, mixed> $mapped ContactMapper::import output or equivalent.
      */
-    public function create(array $mapped, bool $checkPermissions = true, ?string $regionTarget = null): int
-    {
+    public function create(
+        array $mapped,
+        bool $checkPermissions = true,
+        ?string $regionTarget = null,
+        ?string $semanticId = null,
+        ?string $dfcType = null
+    ): int {
         if ($regionTarget !== null && !in_array($regionTarget, self::REGION_TARGETS, true)) {
             throw new \InvalidArgumentException('regionTarget must be one verified LWA Region field; County/state_province is not Region.');
         }
@@ -84,6 +92,14 @@ final class CiviCrmContactPersistence
         if (!isset($contactValues['contact_type'])) {
             $contactValues['contact_type'] = 'Organization';
         }
+        // DFC Person is CiviCRM Individual; DFC Organization is CiviCRM
+        // Organization. ContactMapper uses DFC terminology upstream.
+        $contactValues['contact_type'] = match ((string) $contactValues['contact_type']) {
+            'Person', 'Individual', 'Individual Contact' => 'Individual',
+            'Enterprise' => 'Organization',
+            'Organization' => 'Organization',
+            default => (string) $contactValues['contact_type'],
+        };
 
         $addressValues = [];
         $sourceAddresses = $mapped['addresses'] ?? [];
@@ -154,6 +170,14 @@ final class CiviCrmContactPersistence
 
         $transaction = new \CRM_Core_Transaction();
         try {
+            // Inside the transaction, before the first row: a duplicate identifier must
+            // leave no contact behind, not even for the moment between the insert and
+            // the rollback. The unique index would refuse the identity row anyway; this
+            // makes the refusal deliberate and typed.
+            if ($semanticId !== null && trim($semanticId) !== '') {
+                $this->assertSemanticIdAvailable($semanticId, $checkPermissions);
+            }
+
             $created = Contact::create($checkPermissions)
                 ->setValues($contactValues)
                 ->execute()
@@ -161,6 +185,24 @@ final class CiviCrmContactPersistence
             $contactId = (int) ($created['id'] ?? 0);
             if ($contactId <= 0) {
                 throw new \RuntimeException('CiviCRM did not return a created contact ID.');
+            }
+
+            if ($semanticId !== null && trim($semanticId) !== '') {
+                $id = trim($semanticId);
+                if (str_contains($id, 'PLACEHOLDER-') || str_starts_with($id, '${')) {
+                    throw new \InvalidArgumentException('Generated placeholder @id cannot be persisted.');
+                }
+                $defaultType = ($contactValues['contact_type'] ?? 'Organization') === 'Individual'
+                    ? 'dfc-b:Person'
+                    : 'dfc-b:Organization';
+                DfcIdentity::create($checkPermissions)
+                    ->setValues([
+                        'semantic_id' => $id,
+                        'entity_table' => 'civicrm_contact',
+                        'entity_id' => $contactId,
+                        'dfc_type' => $dfcType ?? $defaultType,
+                    ])
+                    ->execute();
             }
 
             foreach ($addressValues as $values) {
@@ -189,6 +231,165 @@ final class CiviCrmContactPersistence
             $transaction->rollback();
             throw $e;
         }
+    }
+
+    /**
+     * Add verified DFC_Main_Contact_Of relationship. No silent merge; an
+     * already-active identical relationship is an idempotent no-op.
+     */
+    public function attachMainContact(string $organizationSemanticId, string $personSemanticId, bool $checkPermissions = true): void
+    {
+        $organizationId = $this->findContactIdBySemanticId($organizationSemanticId, $checkPermissions);
+        $personId = $this->findContactIdBySemanticId($personSemanticId, $checkPermissions);
+        if ($organizationId === null || $personId === null) {
+            throw new \RuntimeException('Cannot attach main contact: organization or person not found.');
+        }
+
+        $relationshipType = RelationshipType::get($checkPermissions)
+            ->addWhere('name_a_b', '=', 'DFC_Main_Contact_Of')
+            ->addWhere('name_b_a', '=', 'DFC_Has_Main_Contact')
+            ->addSelect('id')
+            ->setLimit(1)
+            ->execute()
+            ->first();
+        if ($relationshipType === null || empty($relationshipType['id'])) {
+            throw new \RuntimeException('Verified DFC_Main_Contact_Of relationship type is unavailable.');
+        }
+        $relationshipTypeId = (int) $relationshipType['id'];
+
+        $existing = Relationship::get($checkPermissions)
+            ->addWhere('relationship_type_id', '=', $relationshipTypeId)
+            ->addWhere('contact_id_a', '=', $personId)
+            ->addWhere('contact_id_b', '=', $organizationId)
+            ->addWhere('is_active', '=', TRUE)
+            ->setLimit(1)
+            ->execute()
+            ->first();
+        if ($existing !== null) {
+            return;
+        }
+
+        Relationship::create($checkPermissions)
+            ->setValues([
+                'relationship_type_id' => $relationshipTypeId,
+                'contact_id_a' => $personId,      // DFC_Main_Contact_Of: Person name_a_b Organization
+                'contact_id_b' => $organizationId, // Organization name_b_a Person = hasMainContact
+                'is_active' => TRUE,
+            ])
+            ->execute();
+    }
+
+    /** Person inverse `dfc-b:mainContactOf`. */
+    public function personMainContactOfIds(string $personSemanticId, bool $checkPermissions = true): array
+    {
+        $personId = $this->findContactIdBySemanticId($personSemanticId, $checkPermissions);
+        if ($personId === null) return [];
+        $relationshipType = RelationshipType::get($checkPermissions)
+            ->addWhere('name_a_b', '=', 'DFC_Main_Contact_Of')
+            ->addWhere('name_b_a', '=', 'DFC_Has_Main_Contact')
+            ->addSelect('id')->setLimit(1)->execute()->first();
+        if ($relationshipType === null || empty($relationshipType['id'])) return [];
+        $rows = Relationship::get($checkPermissions)
+            ->addWhere('relationship_type_id', '=', (int) $relationshipType['id'])
+            ->addWhere('contact_id_a', '=', $personId)
+            ->addWhere('is_active', '=', TRUE)
+            ->addSelect('contact_id_b')->execute();
+        $organizationSemanticIds = [];
+        foreach ($rows as $row) {
+            if (!is_array($row) || empty($row['contact_id_b'])) continue;
+            $identity = DfcIdentity::get($checkPermissions)
+                ->addWhere('entity_table', '=', 'civicrm_contact')
+                ->addWhere('entity_id', '=', (int) $row['contact_id_b'])
+                ->addSelect('semantic_id')->setLimit(1)->execute()->first();
+            if (isset($identity['semantic_id'])) $organizationSemanticIds[] = (string) $identity['semantic_id'];
+        }
+        return array_values(array_unique($organizationSemanticIds));
+    }
+
+    /** Query Organization `dfc-b:hasMainContact`, references only. */
+    public function organizationMainContactIds(string $organizationSemanticId, bool $checkPermissions = true): array
+    {
+        $organizationId = $this->findContactIdBySemanticId($organizationSemanticId, $checkPermissions);
+        if ($organizationId === null) return [];
+        $relationshipType = RelationshipType::get($checkPermissions)
+            ->addWhere('name_a_b', '=', 'DFC_Main_Contact_Of')
+            ->addWhere('name_b_a', '=', 'DFC_Has_Main_Contact')
+            ->addSelect('id')->setLimit(1)->execute()->first();
+        if ($relationshipType === null || empty($relationshipType['id'])) return [];
+
+        $rows = Relationship::get($checkPermissions)
+            ->addWhere('relationship_type_id', '=', (int) $relationshipType['id'])
+            ->addWhere('contact_id_b', '=', $organizationId)
+            ->addWhere('is_active', '=', TRUE)
+            ->addSelect('contact_id_a')->execute();
+
+        $personSemanticIds = [];
+        foreach ($rows as $row) {
+            if (!is_array($row) || empty($row['contact_id_a'])) continue;
+            $identity = DfcIdentity::get($checkPermissions)
+                ->addWhere('entity_table', '=', 'civicrm_contact')
+                ->addWhere('entity_id', '=', (int) $row['contact_id_a'])
+                ->addSelect('semantic_id')->setLimit(1)->execute()->first();
+            if (isset($identity['semantic_id'])) $personSemanticIds[] = (string) $identity['semantic_id'];
+        }
+        return array_values(array_unique($personSemanticIds));
+    }
+
+    /**
+     * Refuse a semantic id that is already claimed, before anything is written.
+     *
+     * This is the CREATE-ONLY half of the conflict policy: no match, no update, no
+     * merge, and no "the second one wins". The unique index
+     * `civicrm_dfc_identity.UI_semantic_id` is the authority; this method exists so
+     * the conflict is discovered before a contact row, an address row and a
+     * half-written identity are created and then rolled back, and so the caller can
+     * answer 409 instead of 500.
+     *
+     * An empty id is not a conflict: a document may omit `@id` and let the platform
+     * mint one, in which case there is nothing to collide with.
+     *
+     * @throws SemanticIdConflictException when the id is already claimed
+     */
+    public function assertSemanticIdAvailable(string $semanticId, bool $checkPermissions = true): void
+    {
+        $id = trim($semanticId);
+        if ($id === '') {
+            return;
+        }
+
+        if ($this->findContactIdBySemanticId($id, $checkPermissions) !== null) {
+            throw new SemanticIdConflictException();
+        }
+    }
+
+    /** Find CiviCRM contact id only through authoritative `civicrm_dfc_identity`, never display name/email. */
+    public function findContactIdBySemanticId(string $semanticId, bool $checkPermissions = true): ?int
+    {
+        $identity = DfcIdentity::get($checkPermissions)
+            ->addWhere('semantic_id', '=', trim($semanticId))
+            ->addWhere('entity_table', '=', 'civicrm_contact')
+            ->addSelect('entity_id')
+            ->setLimit(1)
+            ->execute()
+            ->first();
+        if ($identity === null || !isset($identity['entity_id'])) {
+            return NULL;
+        }
+        $contactId = (int) $identity['entity_id'];
+        return $contactId > 0 ? $contactId : NULL;
+    }
+
+    /** Export one contact by authoritative DFC @id + attach it to output. */
+    public function exportContactBySemanticId(string $semanticId, bool $checkPermissions = true, ?string $regionTarget = null): array
+    {
+        $id = trim($semanticId);
+        $contactId = $this->findContactIdBySemanticId($id, $checkPermissions);
+        if ($contactId === null) {
+            throw new \RuntimeException('DFC resource not found.');
+        }
+        $node = $this->exportContact($contactId, $checkPermissions, $regionTarget);
+        $node['@id'] = $id;
+        return $node;
     }
 
     /** @return array<string, mixed> DFC JSON-LD node */

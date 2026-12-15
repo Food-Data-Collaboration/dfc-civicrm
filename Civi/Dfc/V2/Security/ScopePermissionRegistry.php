@@ -296,7 +296,20 @@ final class ScopePermissionRegistry
     }
 
     /**
-     * Add or replace one role's grants. Returns a new registry.
+     * Add one grant to a role. Returns a new registry.
+     *
+     * ADDITIVE, unlike {@see withScopeGrant()}, and the difference is deliberate.
+     * A scope row ships with a default a deployment may want to NARROW, so replacing it
+     * is the useful operation. A role has no shipped default at all — {@see ROLES} is
+     * empty — so the only thing a second call can mean is "and also this". An earlier
+     * version replaced the list, which made one role unable to hold two permissions:
+     * `withRoleGrant('writer', WRITE_DATA, ORGANIZATION)` followed by
+     * `withRoleGrant('writer', WRITE_DATA, PERSON)` silently dropped the first, and the
+     * resulting 403 pointed at the token rather than at the configuration.
+     *
+     * Re-adding the same permission on the same surface is a no-op rather than a
+     * duplicate row; the first note wins, because a second note about an identical grant
+     * is a documentation edit, not a second grant.
      *
      * @param DfcSurface|null $surface Null means "every surface".
      */
@@ -309,7 +322,16 @@ final class ScopePermissionRegistry
         $role = self::assertScopeName($role, 'role');
 
         $roleGrants = $this->roleGrants;
-        $roleGrants[$role] = [ScopeGrant::of($permission, $surface, $note)];
+        $existing = $roleGrants[$role] ?? [];
+
+        foreach ($existing as $grant) {
+            if ($grant->permission() === $permission && $grant->surface() === $surface) {
+                return new self($this->scopeGrants, $roleGrants);
+            }
+        }
+
+        $existing[] = ScopeGrant::of($permission, $surface, $note);
+        $roleGrants[$role] = $existing;
 
         return new self($this->scopeGrants, $roleGrants);
     }

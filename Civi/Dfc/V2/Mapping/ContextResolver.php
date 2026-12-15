@@ -101,7 +101,10 @@ final class ContextResolver
         if ($type === 'Enterprise' || $type === 'Organization') {
             return 'Organization';
         }
-        return $type === 'Person' ? 'Person' : $type;
+        if ($type === 'Individual' || $type === 'Individual Contact' || $type === 'Person') {
+            return 'Person';
+        }
+        return $type;
     }
 
     /** @param array<string, mixed> $contact */

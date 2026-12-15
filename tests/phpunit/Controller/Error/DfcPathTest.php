@@ -63,6 +63,23 @@ final class DfcPathTest extends TestCase
         self::assertSame('/organizations/0/address/dfc-b:streetAddress/_internal/a.b-c', $path->render());
     }
 
+    public function testAGraphPathNamesTheKeywordTheDocumentActuallyUses(): void
+    {
+        // `@graph` is a JSON-LD keyword, not client data, so it is the one token the
+        // usual rules cannot express. The tokens after it are still validated.
+        $path = DfcPath::fromGraph('2', 'dfc-b:hasMainContact');
+
+        self::assertSame(['@graph', '2', 'dfc-b:hasMainContact'], $path->tokens());
+        self::assertSame('/@graph/2/dfc-b:hasMainContact', $path->render());
+    }
+
+    public function testAGraphPathStillValidatesItsClientTokens(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        DfcPath::fromGraph('../etc/passwd');
+    }
+
     /**
      * There is no string constructor. That is the whole reason a server file path
      * cannot land in a diagnostic by accident, so it is asserted structurally.

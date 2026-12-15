@@ -544,6 +544,15 @@ function dfc_civicrm_settings(): array
     // -- 9/10. Read and write policy -----------------------------------------
 
     $settings[] = $common + [
+        'name' => 'dfc_shacl_directory',
+        'title' => ts('DFC SHACL shapes directory', ['domain' => DFC_I18N_DOMAIN]),
+        'description' => ts('Directory containing dfc_business.shacl.ttl + dfc_technical.shacl.ttl. Empty fails closed for validation.', ['domain' => DFC_I18N_DOMAIN]),
+        'type' => 'String',
+        'html_type' => 'Text',
+        'default' => '',
+    ];
+
+    $settings[] = $common + [
         'name' => 'dfc_read_policy',
         'title' => ts('Read policy', ['domain' => DFC_I18N_DOMAIN]),
         'description' => ts('Which checks must pass before a DFC resource is exported.', ['domain' => DFC_I18N_DOMAIN]),
