@@ -166,17 +166,37 @@ final class AccessTokenValidatorTest extends TestCase
         ]));
     }
 
-    public function testAzpOutsideTheAudienceListIsRejected(): void
+    public function testAzpOutsideTheAudienceListIsAccepted(): void
     {
+        // OIDC Core §2: `azp` names the party the token was issued to, not an
+        // audience. Keycloak's live client-credentials token has aud="account"
+        // and azp="dev.civicrm.php"; once this API's audience is mapped into aud
+        // the shape becomes aud=[<audience>, "account"], azp=<client id>.
+        // Requiring azp ∈ aud rejected that normal token (REG-017).
         $harness = OidcHarness::build(self::KID);
 
-        $this->expectException(JwtDecodeException::class);
-        $this->expectExceptionMessageMatches('/internally inconsistent/');
-
-        $harness->validator->validate(JwtFactory::accessToken(self::KID, [
+        $claims = $harness->validator->validate(JwtFactory::accessToken(self::KID, [
             'aud' => [JwtTestSupport::AUDIENCE],
             'azp' => 'a-third-party',
         ]));
+
+        self::assertSame('a-third-party', $claims->authorizedParty());
+    }
+
+    public function testKeycloakShapedTokenIsAcceptedWhenResourceAudienceIsPresent(): void
+    {
+        // The exact shape the moved dev realm emits today, plus this API's
+        // audience added by an audience mapper: aud is [<api>, "account"], azp is
+        // the requesting client. The old membership rule refused this (REG-017).
+        $harness = OidcHarness::build(self::KID);
+
+        $claims = $harness->validator->validate(JwtFactory::accessToken(self::KID, [
+            'aud' => [JwtTestSupport::AUDIENCE, 'account'],
+            'azp' => 'dev.civicrm.php',
+        ]));
+
+        self::assertSame(JwtTestSupport::AUDIENCE, $claims->audiences()[0]);
+        self::assertSame('dev.civicrm.php', $claims->authorizedParty());
     }
 
     public function testAzpEnforcementCanBeDisabledByConfiguration(): void

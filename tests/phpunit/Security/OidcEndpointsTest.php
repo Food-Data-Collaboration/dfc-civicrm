@@ -17,7 +17,8 @@ use PHPUnit\Framework\TestCase;
  * PRD-002 "Upstream refresh" item 1: all four published OpenAPI files use
  * `https://login.fooddatacollaboration.org.uk/auth/realm/dev`, which 404s; the live
  * document is under `/realms/dev`. "A hardcoded `/auth/realm/dev` would pass review and
- * 401 on every request."
+ * 401 on every request." The realm itself moved on 2026-12-15 to
+ * `https://keycloak-markhor-36.pikapod.net/realms/dev` (old issuer unreachable).
  *
  * The fixture is a recorded subset of the real document, so these tests run with no
  * network and still assert against the shape the real issuer publishes.
@@ -50,7 +51,7 @@ final class OidcEndpointsTest extends TestCase
         self::assertStringNotContainsString('/auth/realm/', $endpoints->issuer());
         self::assertStringNotContainsString('/auth/', $endpoints->jwksUri());
         self::assertStringStartsWith(
-            'https://login.fooddatacollaboration.org.uk/realms/',
+            'https://keycloak-markhor-36.pikapod.net/realms/',
             $endpoints->issuer()
         );
     }
@@ -135,7 +136,7 @@ final class OidcEndpointsTest extends TestCase
 
         OidcEndpoints::fromDiscoveryDocument(
             JwtTestSupport::discoveryFixture(),
-            'https://login.fooddatacollaboration.org.uk/realms/production'
+            'https://keycloak-markhor-36.pikapod.net/realms/production'
         );
     }
 

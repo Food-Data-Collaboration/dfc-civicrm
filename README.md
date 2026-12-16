@@ -54,7 +54,8 @@ is why the whole thing runs in about 25 seconds on a laptop.
 
 `conformance` is a single class, `tests/conformance/LiveJwksTest.php`, which
 dereferences the DFC dev realm
-`https://login.fooddatacollaboration.org.uk/realms/dev` and asserts its
+`https://keycloak-markhor-36.pikapod.net/realms/dev` (moved there on 2026-12-15;
+previously on `login.fooddatacollaboration.org.uk`) and asserts its
 published key set is shaped the way this extension assumes. It is a separate
 CI job, non-blocking on pull requests. See
 [`CONTRIBUTING.md`](./CONTRIBUTING.md#the-conformance-suite-is-not-in-the-gate).
@@ -148,7 +149,7 @@ needs; the right is the state today.
 | Real maintainer name and email in `info.xml` | ✅ **done 2026-10-08** — `Food Data Collaboration` / `hello@fooddatacollaboration.org.uk` (the org's shared inbox, not a dedicated security address; `SECURITY.md` prefers GitHub private advisory reporting). `composer.json` `name` corrected to `food-data-collaboration/dfc-civicrm` | BLK-001 closed |
 | `LICENSE` file | ✅ **added 2026-10-08** — full AGPL-3.0 text, from the SPDX canonical copy, with the appendix `{{ year }}  {{ organization }}` placeholder filled (`2026  Food-Data-Collaboration`). Verified byte-identical operative terms against a second independent copy before adding | — |
 | CiviCRM dev instance | ❌ **none** — no install, upgrade, disable/re-enable, uninstall or HTTP request has been tested on any CiviCRM version. `info.xml` claims 5.74+; that claim is derived from the four mixin versions used, not tested | BLK-005 |
-| OIDC test IdP with a `client_credentials` client | ❌ **blocked** — the dev realm is reachable and its discovery document is verified, but no confidential client with a service account exists, so no test can obtain an access token and therefore no test can verify a real signature | BLK-014 |
+| OIDC test IdP with a `client_credentials` client | ✅ **live 2026-12-15** — the dev realm moved to `https://keycloak-markhor-36.pikapod.net/realms/dev`; discovery, JWKS and `client_credentials` were verified with the existing `dev.civicrm.php` client (credential kept outside the repo). The token carries `aud=account` and only `profile email`; the IdP still needs a DFC audience mapper and DFC client scopes before a live token authorises a DFC read (live verification through the production factory accepted the token when configured with that audience) | BLK-023 |
 | Conformance suite beyond the live JWKS check | ❌ one test class only — no cross-connector parity assertions, no HTTP/LDP/WebID black-box suite | CP-7 |
 | Ruling on the undecided protocol questions | ❌ open — 406-vs-415, the product/order unsupported-resource status and code, per-caller export visibility, `ldp:contains` shape, pagination parameter names | BLK-008…011 |
 

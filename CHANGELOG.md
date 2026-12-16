@@ -183,6 +183,16 @@ agree, because a comment stating the invariant did not prevent the drift.
 
 ### Fixed
 
+- **A live Keycloak token was refused because `azp` was not also an audience.**
+  `AccessTokenValidator` required `azp` to appear in `aud` and rejected every
+  token whose issued-party claim named a client while the audience named a
+  resource — which is Keycloak's normal access-token shape (`aud=account`,
+  `azp=<client id>`, and after audience mapping `aud=[<resource>, "account"]`).
+  Audience containment remains the security decision; `azp` is still required
+  when multiple audiences are present, but it is no longer treated as an
+  audience itself. Logged as REG-017; tests now accept both shapes and the
+  production factory was exercised live with the moved realm. See
+  `Civi/Dfc/V2/Security/AccessTokenValidator.php`.
 - **A role configured for two surfaces silently lost the first one.**
   `ScopePermissionRegistry::withRoleGrant()` replaced a role's whole grant list,
   so `withRoleGrant('writer', WRITE_DATA, ORGANIZATION)` followed by
@@ -277,6 +287,14 @@ agree, because a comment stating the invariant did not prevent the drift.
 
 ### Changed
 
+- **The DFC dev OIDC realm moved to
+  `https://keycloak-markhor-36.pikapod.net/realms/dev`.** Updated the live
+  conformance test, discovery fixture, `JwtTestSupport` realm/kid constants,
+  `OidcEndpointsTest`, conformance invocation docs and CI failure message; old
+  host mentions remain only as dated history. The moved realm still advertises
+  16 scopes, but `webid` is replaced by `kc-admin-api`: `ADVERTISED_REALM_SCOPES`
+  now records those 16, `webid` keeps its explicit WEBID-only mapping although
+  it is no longer advertised, and `kc-admin-api` is mapped to no grant.
 - **Maintainer metadata is now real.** `<author>` was `zoro-jiro-san` with an
   RFC 2606 `maintainers@zoro-jiro-san.invalid` address and repository URLs
   pointing at a repository that did not exist. Now `Food Data Collaboration` /

@@ -18,12 +18,15 @@ namespace Civi\Dfc\V2\Security;
  *     "The plan's invented `dfc:read:organization` style names do not exist."
  *     "Use the realm's names; map them to the four CiviCRM permissions in one registry."
  *
- * Verified live against the realm's discovery document on 2026-10-02; the
- * `scopes_supported` array is exactly the 16 names in
- * {@see ADVERTISED_REALM_SCOPES}. Every one of the 16 has an explicit row here —
- * including the ten that grant NOTHING — because "complete" means the table
- * accounts for every name the issuer advertises, not that every name is
- * productive. A name with no row is an unmapped name, and
+ * Verified live against the realm's discovery document on 2026-10-02; the realm
+ * moved on 2026-12-15 to `https://keycloak-markhor-36.pikapod.net/realms/dev` and
+ * its advertisement changed: `webid` is no longer listed and `kc-admin-api` is.
+ * {@see ADVERTISED_REALM_SCOPES} records the moved realm's 16 names; the `webid`
+ * row is retained because reading a public WebID is still its explicit meaning,
+ * and `kc-admin-api` gets an explicit non-granting row. Every advertised name has
+ * an explicit row here — including the fourteen that grant NOTHING — because
+ * "complete" means the table accounts for every name the issuer advertises, not
+ * that every name is productive. A name with no row is an unmapped name, and
  * {@see PermissionGrant::unmappedScopes()} reports it, which is the honest
  * behaviour but a worse one than an explicit "this scope is not an access grant"
  * row with a note explaining which OIDC standard scope it actually is.
@@ -35,9 +38,9 @@ namespace Civi\Dfc\V2\Security;
  * request for a scope the issuer does not advertise cannot have been granted.
  *
  * ============================================================================
- * WHY TEN OF THE SIXTEEN GRANT NOTHING
+ * WHY MOST ADVERTISED SCOPES GRANT NOTHING
  * ============================================================================
- * Eleven of the sixteen are OpenID Connect standard scopes or Keycloak client
+ * Twelve of the sixteen are OpenID Connect standard scopes or Keycloak client
  * features. None of them is a statement about DFC data:
  *
  *  - `openid` says the token is an OIDC token at all. It establishes WHO, never
@@ -68,8 +71,12 @@ namespace Civi\Dfc\V2\Security;
  * does not have. So it grants nothing, and the note says so, so the decision is
  * reviewable rather than looking like an oversight.
  *
+ * `kc-admin-api` is the fourteenth non-granting row: it is Keycloak's administrative
+ * REST API scope, not a DFC data scope. This extension exposes no Keycloak admin
+ * surface, so granting anything on it would be both unrelated and dangerous.
+ *
  * ============================================================================
- * THE TWO SCOPES THAT DO GRANT, AND WHY
+ * THE THREE ROWS THAT DO GRANT, AND WHY
  * ============================================================================
  *  - `ReadEnterprise` -> `read dfc data` on the ORGANIZATION surface. This is the
  *    DFC interoperability contract's own scope name for reading enterprise data,
@@ -83,7 +90,9 @@ namespace Civi\Dfc\V2\Security;
  *
  * `webid` -> `read dfc data` on the WEBID surface: reading a public WebID profile
  * or a TypeIndex is exactly what the `webid` scope is for, and it is deliberately
- * NOT extended to CONTAINER or ORGANIZATION.
+ * NOT extended to CONTAINER or ORGANIZATION. The moved realm no longer advertises
+ * `webid`, but the row is retained so a token carrying it still has an explicit
+ * meaning rather than being reported unmapped.
  *
  * ============================================================================
  * WHY WRITE AND ADMINISTER COME FROM ROLES AND NOT FROM SCOPES
@@ -118,7 +127,8 @@ final class ScopePermissionRegistry
 {
     /**
      * Every scope the target realm advertises. Verified against the live discovery
-     * document on 2026-10-02.
+     * document on 2026-12-15. The realm advertised the same 16 names on 2026-10-02
+     * except that `webid` has been replaced by `kc-admin-api`.
      *
      * @var list<string>
      */
@@ -126,28 +136,29 @@ final class ScopePermissionRegistry
         'openid',
         'profile',
         'ReadEnterprise',
+        'phone',
         'ReadProduct',
-        'webid',
+        'microprofile-jwt',
         'organization',
+        'address',
+        'kc-admin-api',
+        'web-origins',
         'roles',
         'email',
-        'phone',
-        'address',
-        'microprofile-jwt',
-        'web-origins',
-        'acr',
         'offline_access',
+        'acr',
         'basic',
         'service_account',
     ];
 
     /**
-     * The scope → grants table. Every advertised scope appears exactly once.
+     * The scope → grants table. Every advertised scope appears here, plus the
+     * retained `webid` mapping.
      *
      * @var array<string, list<ScopeGrant>>
      */
     private const REALM_SCOPE_GRANTS = [
-        // -- Grants. Two scopes, two surfaces. ---------------------------------
+        // -- Grants. Two advertised scopes + retained webid. -------------------
         'ReadEnterprise' => [
             'dfc-b:Enterprise is mapped to dfc-b:Organization by PRD-002, so this is the Organization surface.',
         ],
@@ -156,7 +167,8 @@ final class ScopePermissionRegistry
         ],
         'webid' => [
             'WebID profiles and TypeIndexes only. Deliberately not extended to Organization or Container '
-            . 'membership: reading who someone is is not reading what they sell.',
+            . 'membership: reading who someone is is not reading what they sell. Retained although the moved '
+            . 'realm no longer advertises webid.',
         ],
 
         // -- No grant. OIDC standard scopes about the SUBJECT. -------------------
@@ -179,6 +191,9 @@ final class ScopePermissionRegistry
 
         // -- No grant, and the reason is this server's own scope. ----------------
         'ReadProduct' => [],
+
+        // -- No grant. Keycloak's admin REST API scope, unrelated to DFC. --------
+        'kc-admin-api' => [],
     ];
 
     /**
@@ -192,7 +207,8 @@ final class ScopePermissionRegistry
     private const REALM_SCOPE_NOTES = [
         'ReadEnterprise' => 'Reads the Organization surface. No write: this realm has no write scope.',
         'organization' => 'Reads the Organization surface. No write: this realm has no write scope.',
-        'webid' => 'Reads WebID profiles and TypeIndexes only.',
+        'webid' => 'Reads WebID profiles and TypeIndexes only. Not advertised by the moved realm as of '
+            . '2026-12-15; retained so a token that carries it still maps explicitly.',
 
         'openid' => 'Establishes WHO the token is about. Says nothing about WHAT DATA the client may read.',
         'profile' => 'An OIDC claims scope about the subject, for the userinfo endpoint. Not a data grant.',
@@ -214,6 +230,9 @@ final class ScopePermissionRegistry
         'ReadProduct' => 'An enterprise-read scope for Product data, which PRD-002 §1 excludes from this '
             . 'extension entirely. Granting a read permission on a class this server answers 404 for would '
             . 'advertise protection this server does not have.',
+
+        'kc-admin-api' => 'Keycloak administrative REST API scope. This extension serves no Keycloak admin '
+            . 'surface and grants nothing on it.',
     ];
 
     /**

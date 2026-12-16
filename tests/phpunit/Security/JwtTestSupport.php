@@ -35,36 +35,36 @@ use Civi\Dfc\V2\Security\ScopePermissionRegistry;
 final class JwtTestSupport
 {
     /**
-     * The DFC dev realm, as verified live 2026-10-02.
+     * The DFC dev realm, as verified live 2026-12-15.
      *
-     * Note what it is NOT: `https://login.fooddatacollaboration.org.uk/auth/realm/dev`,
-     * which is what all four published OpenAPI documents use and which returns 404.
-     * See PRD-002 "Upstream refresh" item 1.
+     * The realm moved on 2026-12-15 from `login.fooddatacollaboration.org.uk` to the
+     * PikaPods-hosted Keycloak below (the old issuer is no longer reachable). It is
+     * still a Keycloak realm under `/realms/dev` with no `/auth`; the published specs'
+     * `.../auth/realm/dev` form remains wrong (see PRD-002 "Upstream refresh" item 1).
      */
-    public const REALM = 'https://login.fooddatacollaboration.org.uk/realms/dev';
+    public const REALM = 'https://keycloak-markhor-36.pikapod.net/realms/dev';
 
     public const DISCOVERY_URI = self::REALM . '/.well-known/openid-configuration';
 
     public const JWKS_URI = self::REALM . '/protocol/openid-connect/certs';
 
     /**
-     * The signing key's `kid` in the live key set (verified 2026-10-02). Recorded so a
+     * The signing key's `kid` in the live key set (verified 2026-12-15). Recorded so a
      * test can assert the REALM's key-set SHAPE without depending on it.
      */
-    public const REALM_SIGNING_KID = 'z1Cr6MYOwmV_35BK0k5dYRPJaQ6zEg2eohDh-aTy7CU';
+    public const REALM_SIGNING_KID = 'yMM0HBuMnvTCDUBTKRue44n6YTt9yhVdrV4y9l_Bsak';
 
     /**
-     * The encryption key's `kid` in the live key set. Present so the "skip `use: enc`"
-     * path can be tested against the realm's actual two-key shape.
+     * The encryption key's `kid` in the live key set (verified 2026-12-15). Present so
+     * the "skip `use: enc`" path can be tested against the realm's actual two-key shape.
      */
-    public const REALM_ENCRYPTION_KID = 'Bt9lLwIGmNtDWCaRW0hq23m9FZ2qPHdGed2sbLHXYug';
+    public const REALM_ENCRYPTION_KID = 'ULnKM6AD8rNczAW064cDel1w_DLDHUgOsrhg9hR0alg';
 
     /**
      * This resource server's client id — the audience a valid token must name.
      *
-     * Invented for the tests. The realm's real client ids are a deployment fact, and
-     * BLK-014 records that no confidential client is available yet, so there is
-     * nothing to copy and nothing to verify.
+     * Invented for the tests. The live client credential lives outside this repository
+     * (`.oidc-auth`, gitignored); its token is validated separately, never committed.
      */
     public const AUDIENCE = 'urn:dfc-civicrm:resource-server';
 

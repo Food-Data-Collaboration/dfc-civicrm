@@ -40,17 +40,20 @@ namespace Civi\Dfc\V2\Security;
  * ============================================================================
  * WHY `azp` IS ENFORCED WHEN THE AUDIENCE IS AMBIGUOUS
  * ============================================================================
- * RFC 8725 §3.1: a token with several audiences must carry an `azp`, and a
- * resource server must verify it. OIDC Core §3.1.3.7 §6 requires `azp` when the
- * token may be used at more than one resource server. Without this check, a token
- * minted for the *userinfo* endpoint is accepted here, which is a confused
- * deputy: the token was legitimately issued, just not to us.
+ * Audience containment is the primary check: RFC 8725 §3.9 requires the receiver
+ * to validate that `aud` is associated with it, and that is what rejects a token
+ * minted for the *userinfo* endpoint or another resource server. When several
+ * audiences are present this configuration additionally requires `azp` so the
+ * intended party is explicit. `azp` names the party the token was issued to
+ * (OIDC Core §2) and is NOT required to appear among the audiences: Keycloak's
+ * normal access token is `aud="account"` with `azp=<client_id>` (verified live
+ * 2026-12-15), and requiring membership rejected every such token.
  *
  * @package Civi\Dfc
  */
 final class OidcClientConfig
 {
-    /** The target realm's signing key is `alg: RS256` (live JWKS, 2026-10-02). */
+    /** The target realm's signing key is `alg: RS256` (live JWKS, 2026-12-15). */
     public const DEFAULT_ALGORITHMS = ['RS256'];
 
     public const MIN_SKEW_SECONDS = 0;

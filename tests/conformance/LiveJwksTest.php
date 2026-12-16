@@ -35,8 +35,8 @@ use PHPUnit\Framework\TestCase;
  * the set's shape matches what {@see JsonWebKeySet} was built to select from. It
  * deliberately does NOT:
  *
- *   - verify a signature — that needs a token, which needs a client credential, and
- *     BLK-014 records that none is available;
+ *   - verify a signature — a live token needs the gitignored client credential; the
+ *     connected, token-level check lives outside this key-shape suite;
  *   - assert a specific `kid` — those rotate, and a test that fails on rotation is a
  *     test that gets deleted rather than fixed;
  *   - store anything — the key material is never written to disk or to a fixture.
@@ -53,10 +53,11 @@ final class LiveJwksTest extends TestCase
      *
      * Resolved from the discovery document rather than written here: the published specs'
      * `.../auth/realm/dev` form returns 404, and hardcoding a base URI is the mistake
-     * that item warns about.
+     * that item warns about. The dev realm moved on 2026-12-15 from
+     * `login.fooddatacollaboration.org.uk` to the PikaPods host below.
      */
     private const DISCOVERY_URI =
-        'https://login.fooddatacollaboration.org.uk/realms/dev/.well-known/openid-configuration';
+        'https://keycloak-markhor-36.pikapod.net/realms/dev/.well-known/openid-configuration';
 
     public function testTheRealmPublishesAParsableKeySet(): void
     {
@@ -171,7 +172,7 @@ final class LiveJwksTest extends TestCase
         /** @var array{issuer: string, jwks_uri: string} $document */
         $document = json_decode($body, true, 16, JSON_THROW_ON_ERROR);
 
-        self::assertStringStartsWith('https://login.fooddatacollaboration.org.uk/realms/', $document['issuer']);
+        self::assertStringStartsWith('https://keycloak-markhor-36.pikapod.net/realms/', $document['issuer']);
         self::assertStringNotContainsString('/auth/realm/', $document['issuer']);
 
         return $document['jwks_uri'];

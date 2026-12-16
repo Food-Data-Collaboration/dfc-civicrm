@@ -58,7 +58,8 @@ Do not silence any of these in a test to make it pass. Fix the cause.
 
 ### The conformance suite is not in the gate
 
-`LiveJwksTest` dereferences `https://login.fooddatacollaboration.org.uk/realms/dev`.
+`LiveJwksTest` dereferences `https://keycloak-markhor-36.pikapod.net/realms/dev`
+(the realm moved there on 2026-12-15 from `login.fooddatacollaboration.org.uk`).
 It is separated into its own CI job with `continue-on-error: ${{ github.event_name == 'pull_request' }}`
 — non-blocking on pull requests, blocking on `push` to `main`, on the nightly
 schedule and on manual dispatch.

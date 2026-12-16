@@ -51,12 +51,13 @@ final class ScopePermissionRegistryTest extends TestCase
 
     public function testTheAdvertisedListIsTheSixteenTheRealmPublishes(): void
     {
-        // Verified live 2026-10-02 against the realm's `scopes_supported`.
+        // Verified live 2026-12-15 against the moved realm's `scopes_supported`. The
+        // 2026-10-02 realm advertised the same 16 with `webid` instead of `kc-admin-api`.
         self::assertCount(16, ScopePermissionRegistry::ADVERTISED_REALM_SCOPES);
 
-        foreach (['openid', 'profile', 'ReadEnterprise', 'ReadProduct', 'webid', 'organization', 'roles',
-            'email', 'phone', 'address', 'microprofile-jwt', 'web-origins', 'acr', 'offline_access', 'basic',
-            'service_account'] as $scope) {
+        foreach (['openid', 'profile', 'ReadEnterprise', 'phone', 'ReadProduct', 'microprofile-jwt',
+            'organization', 'address', 'kc-admin-api', 'web-origins', 'roles', 'email', 'offline_access',
+            'acr', 'basic', 'service_account'] as $scope) {
             self::assertContains($scope, ScopePermissionRegistry::ADVERTISED_REALM_SCOPES);
         }
     }
@@ -79,7 +80,7 @@ final class ScopePermissionRegistryTest extends TestCase
         // An authorisation row with no stated reason is one nobody can review.
         $table = $this->registry->toArray();
 
-        self::assertCount(16, $table);
+        self::assertCount(17, $table, '16 advertised scopes plus the retained webid row.');
 
         foreach ($table as $scope => $entry) {
             self::assertNotSame('', trim($entry['note']), sprintf('Scope "%s" has no note.', $scope));
@@ -105,6 +106,8 @@ final class ScopePermissionRegistryTest extends TestCase
 
     public function testWebidGrantsReadOnTheWebidSurfaceOnly(): void
     {
+        // Retained from the 2026-10-02 realm advertisement even though the moved realm
+        // no longer lists it: a token carrying webid still has an explicit meaning.
         $grant = $this->registry->grantsFor($this->claims(['webid']));
 
         self::assertTrue($grant->allowsOn(DfcSurface::WEBID, DfcAction::READ));
@@ -138,7 +141,7 @@ final class ScopePermissionRegistryTest extends TestCase
         foreach ([
             'openid', 'profile', 'email', 'phone', 'address',
             'microprofile-jwt', 'web-origins', 'acr', 'offline_access', 'basic',
-            'service_account', 'roles', 'ReadProduct',
+            'service_account', 'roles', 'ReadProduct', 'kc-admin-api',
         ] as $scope) {
             yield $scope => [$scope];
         }

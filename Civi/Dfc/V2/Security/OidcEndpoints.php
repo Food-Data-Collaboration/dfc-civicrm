@@ -18,6 +18,10 @@ namespace Civi\Dfc\V2\Security;
  *      hardcode a base. A hardcoded `/auth/realm/dev` would pass review and 401
  *      on every request."
  *
+ * The realm itself later moved (2026-12-15) to
+ * `https://keycloak-markhor-36.pikapod.net/realms/dev`; the old issuer is no
+ * longer reachable. Nothing in this class hardcodes either host.
+ *
  * So the only factory takes a decoded discovery document. There is no
  * `fromIssuer(string $base)` that appends a path segment, because that is the
  * exact shape of the mistake: a helper that knows a realm's internal layout is a

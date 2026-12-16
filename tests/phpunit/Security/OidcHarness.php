@@ -31,9 +31,9 @@ use Civi\Dfc\V2\Security\JwksUnavailableException;
  * sleep and no external repository anywhere in the OIDC unit suite.
  *
  * That matters because the alternative — asserting token behaviour against the live
- * DFC realm — needs a client credential this project does not have (BLK-014 records
- * that no confidential client with a service account is available), and would be a
- * test that fails when somebody's network does.
+ * DFC realm — needs a client credential kept outside the repository (BLK-014 is
+ * closed; the live token does not yet carry a DFC resource audience or DFC scope
+ * mappings, BLK-023), and would be a test that fails when somebody's network does.
  *
  * ============================================================================
  * THE SCRIPTED FETCHER IS THE INTERESTING PART

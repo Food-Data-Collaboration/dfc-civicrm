@@ -50,9 +50,12 @@ namespace Civi\Dfc\V2\Security;
  * realms differ only by a trailing slash.
  *
  * `aud` is a CONTAINMENT test, because an access token legitimately names several
- * audiences; but with {@see OidcClientConfig::enforcesAuthorizedParty()} on, an
- * `azp` is then required whenever more than one audience is present, which is what
- * RFC 8725 §3.1 asks for.
+ * audiences (RFC 8725 §3.9 requires only that the audience be associated with the
+ * recipient). With {@see OidcClientConfig::enforcesAuthorizedParty()} on, an `azp`
+ * is additionally required whenever more than one audience is present so the
+ * intended party is explicit. `azp` names the party the token was issued to
+ * (OIDC Core §2) and is deliberately NOT required to be one of the audiences:
+ * Keycloak's normal shape is `aud="account"` with `azp=<client_id>`.
  *
  * ============================================================================
  * CLOCK SKEW IS A DURATION, NOT A DISABLE
@@ -286,12 +289,14 @@ final class AccessTokenValidator
             );
         }
 
-        if (is_string($authorizedParty) && !in_array($authorizedParty, $audiences, true)) {
-            throw new JwtDecodeException(
-                'The token\'s "azp" names a party that is not among its own audiences, which is internally '
-                . 'inconsistent.'
-            );
-        }
+        // `azp` is NOT required to appear among its own `aud` values. OIDC Core §2
+        // defines `azp` as the party to which the token was issued and says it is
+        // needed when the single audience differs from that party — which is exactly
+        // Keycloak's normal access-token shape (`aud="account"`, `azp=<client_id>`).
+        // Membership was checked here until 2026-12-15 and rejected every live
+        // Keycloak token even once the resource audience was mapped in. The audience
+        // containment check above is the security decision; `azp` naming a different
+        // party is expected, not inconsistent.
     }
 
     private function assertTimeClaims(

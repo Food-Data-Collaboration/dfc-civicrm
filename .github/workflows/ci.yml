@@ -356,7 +356,7 @@ jobs:
             echo "### The conformance suite failed"
             echo
             echo '`tests/conformance/LiveJwksTest.php` dereferences the DFC dev realm'
-            echo '`https://login.fooddatacollaboration.org.uk/realms/dev`. This job asserts that'
+            echo '`https://keycloak-markhor-36.pikapod.net/realms/dev` (the realm moved on 2026-12-15). This job asserts that'
             echo 'the realm publishes an RSA key set this extension can turn into a PEM,'
             echo 'that at least one key serves RS256 for signature verification, and that no'
             echo 'published entry is skipped as unusable.'
