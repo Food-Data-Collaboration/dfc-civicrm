@@ -118,6 +118,14 @@ agree, because a comment stating the invariant did not prevent the drift.
   stay unrouted until a handler exists — a route whose page class does not
   exist is a 500 on every request. `RouteContractTest` asserts they are real
   contract paths that are neither declared nor claimed.
+  **Verified live 2026-12-19** on the Jelastic box (CiviCRM 6.16.5, PHP
+  8.5.11): with `dfc_enabled=1`, `GET /civicrm/dfc/v2/webid` answered `200
+  application/ld+json` with `x-dfc-version: 2.0.0` and the platform graph
+  without login, and anonymous `GET /civicrm/dfc/v2/organizations` answered
+  `401 application/problem+json` with `WWW-Authenticate: Bearer` — protocol
+  answers, not CiviCRM's HTML permission page. `/organizations` answers 200
+  only when the caller holds `access dfc api` + `read dfc data`; black-box
+  conformance remains BLK-005.
 
 - **Protected Organization and Person create/read (CP-3).**
   `OrganizationResource` + `PersonResource` + shared

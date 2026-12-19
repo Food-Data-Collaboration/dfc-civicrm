@@ -7,16 +7,20 @@ entities.
 > **Status: pre-alpha. Three routes answer HTTP.**
 >
 > The protocol, identity, security and validation layers exist and are covered
-> by 1424 unit tests. Three DFC routes are registered — `/webid`,
+> by 1429 unit tests. Three DFC routes are registered — `/webid`,
 > `/organizations` and `/persons/{personId}/index` — all behind `dfc_enabled`
 > (off by default, and a disabled surface answers 404) and, for data,
 > `access dfc api` + `read dfc data`. The extension installs, enables,
 > disables and uninstalls on CiviCRM 6.16.5 (CP-2), and protected
 > Organization/Person create → export → re-apply-conflict has been verified
-> against it (CP-3). **Not claimed:** black-box HTTP/LDP conformance, a live
-> authorising IdP token (BLK-023), CORS, upstream SHACL conformance
-> (BLK-022). `<develStage>alpha`, so CiviCRM will not list it in the
-> Extensions Directory.
+> against it (CP-3). **Live HTTP 2026-12-19:** `/webid` answers `200
+> application/ld+json` without login; anonymous `/organizations` answers
+> `401 application/problem+json` with a Bearer challenge — protocol
+> refusals, not CiviCRM's HTML permission page. **Not claimed:** full
+> black-box HTTP/LDP conformance (BLK-005), a live authorising IdP token
+> (BLK-023), CORS (BLK-021), upstream SHACL conformance (BLK-022).
+> `<develStage>alpha`, so CiviCRM will not list it in the Extensions
+> Directory.
 >
 > Read [`CHANGELOG.md`](./CHANGELOG.md) before forming an opinion about what
 > works. It is specific about what does not.
@@ -157,7 +161,7 @@ needs; the right is the state today.
 | A git remote | ✅ **done 2026-10-08** — `Food-Data-Collaboration/dfc-civicrm`. Public, untagged: no release tag exists yet, so there is nothing to install until CP-7 | BLK-001 closed |
 | Real maintainer name and email in `info.xml` | ✅ **done 2026-10-08** — `Food Data Collaboration` / `hello@fooddatacollaboration.org.uk` (the org's shared inbox, not a dedicated security address; `SECURITY.md` prefers GitHub private advisory reporting). `composer.json` `name` corrected to `food-data-collaboration/dfc-civicrm` | BLK-001 closed |
 | `LICENSE` file | ✅ **added 2026-10-08** — full AGPL-3.0 text, from the SPDX canonical copy, with the appendix `{{ year }}  {{ organization }}` placeholder filled (`2026  Food-Data-Collaboration`). Verified byte-identical operative terms against a second independent copy before adding | — |
-| CiviCRM dev instance | ⚠️ **partly done** — a CiviCRM 6.16.5 Standalone instance exists on Jelastic. CP-2 lifecycle (install, enable, disable, re-enable, uninstall, reinstall) and CP-3 protected create/read/conflict have been run against it. **Not yet done:** any black-box HTTP request through its routing layer; the DFC routes answer protocol errors rather than HTML, but end-to-end HTTP verification is still outstanding | BLK-005 |
+| CiviCRM dev instance | ⚠️ **partly done** — a CiviCRM 6.16.5 Standalone instance exists on Jelastic. CP-2 lifecycle (install, enable, disable, re-enable, uninstall, reinstall) and CP-3 protected create/read/conflict have been run against it, and the DFC routes answer HTTP since 2026-12-19: `/civicrm/dfc/v2/webid` returns `200 application/ld+json` with `x-dfc-version: 2.0.0`, anonymous `/civicrm/dfc/v2/organizations` returns `401 application/problem+json` with `WWW-Authenticate: Bearer` (no CiviCRM HTML). **Not yet done:** the API role lacks `access dfc api` + `read dfc data`, so `/organizations` cannot answer 200 anonymously, and the black-box LDP/WebID conformance suite is still outstanding | BLK-005 |
 | OIDC test IdP with a `client_credentials` client | ✅ **live 2026-12-15** — the dev realm moved to `https://keycloak-markhor-36.pikapod.net/realms/dev`; discovery, JWKS and `client_credentials` were verified with the existing `dev.civicrm.php` client (credential kept outside the repo). The token carries `aud=account` and only `profile email`; the IdP still needs a DFC audience mapper and DFC client scopes before a live token authorises a DFC read (live verification through the production factory accepted the token when configured with that audience) | BLK-023 |
 | Conformance suite beyond the live JWKS check | ❌ one test class only — no cross-connector parity assertions, no HTTP/LDP/WebID black-box suite | CP-7 |
 | Ruling on the undecided protocol questions | ❌ open — 406-vs-415, the product/order unsupported-resource status and code, per-caller export visibility, `ldp:contains` shape, pagination parameter names | BLK-008…011 |
