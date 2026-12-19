@@ -123,7 +123,10 @@ agree, because a comment stating the invariant did not prevent the drift.
   application/ld+json` with `x-dfc-version: 2.0.0` and the platform graph
   without login, and anonymous `GET /civicrm/dfc/v2/organizations` answered
   `401 application/problem+json` with `WWW-Authenticate: Bearer` — protocol
-  answers, not CiviCRM's HTML permission page. `/organizations` answers 200
+  answers, not CiviCRM's HTML permission page. The configured site host
+  (`https://civi-dev.jcloud-ver-jpe.ik-server.com/...`) answered identically,
+  so the emitted WebIDs resolve, and omitting `x-dfc-version` produced `422
+  validation_failed` naming `/x-dfc-version`. `/organizations` answers 200
   only when the caller holds `access dfc api` + `read dfc data`; black-box
   conformance remains BLK-005.
 
