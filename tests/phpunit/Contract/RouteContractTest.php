@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Civi\Dfc\Test\Contract;
 
+use Civi\Dfc\Http\Page\OrganizationRoutes;
+use Civi\Dfc\Http\Page\PersonResource;
+use Civi\Dfc\Http\Page\PlatformWebId;
 use PHPUnit\Framework\TestCase;
 use SimpleXMLElement;
 
@@ -33,36 +36,49 @@ use SimpleXMLElement;
 final class RouteContractTest extends TestCase
 {
     /**
-     * Our route paths, mapped to the DFC contract path each one implements.
+     * Our route prefixes, mapped to the DFC contract paths each one serves.
      *
-     * Left column: <path> in xml/Menu/dfc_civicrm.xml, minus the civicrm/dfc/v2
-     * prefix. Right column: the OpenAPI path template it serves.
+     * Left column: `<path>` in xml/Menu/dfc_civicrm.xml, minus the
+     * civicrm/dfc/v2 prefix. Right column: the OpenAPI path template(s) the
+     * handler dispatches.
      *
-     * The mapping is deliberately not 1:1 on the wire. CiviCRM's route table is
-     * flat and cannot express a "{id}" path segment, so path templates become
-     * query arguments. This table is the authoritative statement of which
-     * contract path each route stands in for.
+     * The mapping is deliberately not 1:1 on the wire. CiviCRM selects the
+     * longest matching path prefix, so one menu row owns a whole hierarchy:
+     * OrganizationRoutes parses the remainder itself. This table is the
+     * authoritative statement of which contract paths that dispatcher serves.
      */
     private const ROUTE_TO_CONTRACT = [
         // Discovery
         'webid' => '/webid',
-        'identity-service' => '/identity-service',
-        // All three user documents are served by ONE wildcard route
-        // (civicrm/dfc/v2/users) and told apart by the dfc_shape argument. The
-        // mapping is therefore many-to-one, which this test no longer models as
-        // a simple key=>value lookup.
-        'users' => ['/users/{userId}/webid', '/users/{userId}/prefs', '/users/{userId}/privateTypeIndex'],
-        // Organizations
-        'organizations' => ['/organizations', '/organizations/{organizationId}'],
-        'organizations/addresses' => '/organizations/{organizationId}/addresses',
-        'organizations/physical-places' => '/organizations/{organizationId}/physical-places',
-        'organizations/physical-places/*' => '/organizations/{organizationId}/physical-places/{placeId}/index',
-        'organizations/affiliated-to' => '/organizations/{organizationId}/affiliated-to',
-        'organizations/social-medias' => '/organizations/{organizationId}/social-medias',
-        'organizations/customer-categories' => '/organizations/{organizationId}/customer-categories',
-        // Individuals and flat resources
+        // One dispatcher for the whole organization hierarchy.
+        'organizations' => [
+            '/organizations',
+            '/organizations/{organizationId}',
+            '/organizations/{organizationId}/addresses',
+            '/organizations/{organizationId}/physical-places',
+            '/organizations/{organizationId}/physical-places/{placeId}/index',
+            '/organizations/{organizationId}/affiliated-to',
+            '/organizations/{organizationId}/social-medias',
+            '/organizations/{organizationId}/customer-categories',
+        ],
+        // Individuals
         'persons' => '/persons/{personId}/index',
-        'phone-numbers' => '/phone-numbers/{phoneNumberId}/index',
+    ];
+
+    /**
+     * Contract paths with no handler yet, and therefore no route.
+     *
+     * Registering a route whose page class does not exist turns every request
+     * into a 500 class-not-found. A 404 is the honest answer until the handler
+     * lands. These entries are asserted to exist in the recorded contract, so
+     * the gap is visible and a future addition is deliberate.
+     */
+    private const DEFERRED_CONTRACT_PATHS = [
+        '/identity-service',
+        '/users/{userId}/webid',
+        '/users/{userId}/prefs',
+        '/users/{userId}/privateTypeIndex',
+        '/phone-numbers/{phoneNumberId}/index',
     ];
 
     /**
@@ -164,6 +180,19 @@ final class RouteContractTest extends TestCase
         return $paths;
     }
 
+    /** @return list<string> every contract path this extension claims to serve */
+    private function mappedContractPaths(): array
+    {
+        $targets = [];
+        foreach (self::ROUTE_TO_CONTRACT as $targetsForRoute) {
+            foreach ((array) $targetsForRoute as $target) {
+                $targets[] = $target;
+            }
+        }
+
+        return $targets;
+    }
+
     public function testEveryDeclaredRouteIsMappedToAContractPath(): void
     {
         $declared = $this->declaredPathsRelative();
@@ -180,20 +209,60 @@ final class RouteContractTest extends TestCase
 
     public function testEveryMappedContractPathActuallyExistsInTheContract(): void
     {
-        $contract = $this->contractPaths();
-        $targets = [];
-        foreach (self::ROUTE_TO_CONTRACT as $targetsForRoute) {
-            foreach ((array) $targetsForRoute as $target) {
-                $targets[] = $target;
-            }
-        }
-        $missing = array_values(array_diff($targets, $contract));
+        $missing = array_values(array_diff($this->mappedContractPaths(), $this->contractPaths()));
 
         self::assertSame(
             [],
             $missing,
             'these routes claim to implement contract paths that dfc-ldp.yaml does not declare'
         );
+    }
+
+    /**
+     * The surface is small on purpose. This pins it so adding or removing a
+     * route is a visible, reviewed change rather than a quiet drift.
+     */
+    public function testTheDeclaredSurfaceIsExactlyWhatThisExtensionImplements(): void
+    {
+        self::assertSame(['webid', 'organizations', 'persons'], $this->declaredPathsRelative());
+
+        $callbacks = [];
+        foreach ($this->menu->item as $item) {
+            $callbacks[str_replace(self::ROUTE_PREFIX . '/', '', (string) $item->path)]
+                = (string) $item->page_callback;
+        }
+
+        self::assertSame(
+            [
+                'webid' => PlatformWebId::class,
+                'organizations' => OrganizationRoutes::class,
+                'persons' => PersonResource::class,
+            ],
+            $callbacks
+        );
+    }
+
+    /**
+     * A deferred contract path must stay deferred: real in the contract, but
+     * neither declared nor claimed by a dispatcher.
+     */
+    public function testDeferredContractPathsAreRealButNotRouted(): void
+    {
+        $contract = $this->contractPaths();
+        $declared = $this->declaredPathsRelative();
+        $mapped = $this->mappedContractPaths();
+
+        foreach (self::DEFERRED_CONTRACT_PATHS as $path) {
+            self::assertContains($path, $contract, $path . ' must still exist in the recorded contract');
+            self::assertNotContains($path, $mapped, $path . ' has no handler and must not be claimed');
+
+            $prefix = explode('/', trim($path, '/'))[0];
+            self::assertNotContains(
+                $prefix,
+                $declared,
+                'the ' . $prefix . ' prefix must not be registered until its handler exists'
+            );
+        }
     }
 
     /**
@@ -208,11 +277,12 @@ final class RouteContractTest extends TestCase
             $declared,
             'dfc-ldp.yaml has no /platform/webid - the platform WebID is served at /webid'
         );
-        // 'persons' IS now a declared route - but as the wildcard prefix that
-        // serves /persons/{personId}/index, NOT as a container. The distinction
-        // is the dfc_shape argument, so that is what gets asserted here.
-        self::assertNotContains(
-            'persons',
+        // 'persons' IS declared - but as the prefix that serves
+        // /persons/{personId}/index, NOT as a container. There is no
+        // dfc_container argument anywhere in the menu, which is the distinction
+        // asserted here.
+        self::assertSame(
+            [],
             $this->declaredContainerPaths(),
             'dfc-ldp.yaml has no /persons container - persons sit outside any organization'
         );
@@ -254,51 +324,47 @@ final class RouteContractTest extends TestCase
 
     public function testNoRouteIsDeclaredForAnOutOfScopeContractPath(): void
     {
-        $mappedTargets = [];
-        foreach (self::ROUTE_TO_CONTRACT as $targetsForRoute) {
-            foreach ((array) $targetsForRoute as $target) {
-                $mappedTargets[] = $target;
-            }
-        }
-        $offenders = array_values(array_intersect($mappedTargets, self::OUT_OF_SCOPE_CONTRACT_PATHS));
+        $offenders = array_values(array_intersect($this->mappedContractPaths(), self::OUT_OF_SCOPE_CONTRACT_PATHS));
 
         self::assertSame([], $offenders);
     }
 
-    public function testEveryRouteIsPermissionGated(): void
+    /**
+     * The access decision belongs to the handler, not to CiviCRM's menu layer.
+     *
+     * A menu-level `access dfc api` refusal is an HTML permission page emitted
+     * before the handler runs: the client asked for JSON-LD and gets HTML, with
+     * no x-dfc-version and no protocol error code. Every route therefore opens
+     * the menu gate and lets DfcRuntime / AuthorizationStage answer in the DFC
+     * vocabulary. This test pins BOTH halves: no access_arguments, and the
+     * numeric callback that makes the menu gate unconditional.
+     */
+    public function testEveryRouteDelegatesTheAccessDecisionToTheProtocolHandler(): void
     {
         foreach ($this->menu->item as $item) {
             self::assertSame(
-                'access dfc api',
-                (string) $item->access_arguments,
-                'route ' . (string) $item->path . ' must be gated on the "access dfc api" permission'
+                '1',
+                (string) $item->access_callback,
+                'route ' . (string) $item->path . ' must delegate access to the handler '
+                . '(access_callback 1), not to CiviCRM HTML'
+            );
+            self::assertSame(
+                '',
+                trim((string) $item->access_arguments),
+                'route ' . (string) $item->path . ' must not carry a menu-level permission: '
+                . 'the refusal would be HTML and would omit x-dfc-version'
             );
             self::assertNotSame('', (string) $item->page_callback);
             self::assertNotSame('', (string) $item->title);
         }
     }
 
-    public function testEveryContainerRouteDeclaresWhichContainerItServes(): void
-    {
-        foreach ($this->menu->item as $item) {
-            $callback = (string) $item->page_callback;
-            if (!str_ends_with($callback, 'LdpContainer')) {
-                continue;
-            }
-            $args = (string) $item->page_arguments;
-            self::assertMatchesRegularExpression(
-                '/^dfc_container=[a-z-]+$/',
-                $args,
-                'container route ' . (string) $item->path . ' must declare dfc_container=<name>'
-            );
-        }
-    }
-
     /**
-     * Every route needs a page class. None of them exist yet — lane-3 owns them —
-     * so this asserts the mismatch is *known and bounded*, not silently growing.
+     * Every route needs a page class. Unlike the earlier revision of this file,
+     * all three now exist; a missing one is a 500 at request time and must fail
+     * here first.
      */
-    public function testReferencedPageClassesDoNotExistYetAndThatIsKnown(): void
+    public function testEveryReferencedPageClassExists(): void
     {
         $missing = [];
         foreach ($this->menu->item as $item) {
@@ -308,52 +374,67 @@ final class RouteContractTest extends TestCase
             }
         }
 
-        if ($missing !== []) {
-            self::assertContains(
-                'Civi\Dfc\Http\Page\PhoneNumberResource',
-                array_values(array_unique($missing)),
-                'sanity: another known lane-3 handler remains not-yet-written'
-            );
-            self::markTestIncomplete(
-                sprintf(
-                    '%d page class(es) belong to lane-3 and are not written yet (%s). '
-                    . 'Routes are registered but return class-not-found until they land. '
-                    . 'Delete this test once lane-3 completes.',
-                    count($missing),
-                    implode(', ', array_unique($missing))
-                )
-            );
-        }
-
-        self::assertSame([], $missing, 'all page classes exist');
+        self::assertSame([], $missing, 'routes must not point at classes that do not exist');
     }
 
     /**
-     * Duplicate <path> values are now EXPECTED and required.
+     * The organization hierarchy has exactly one menu row.
      *
-     * BLK-020 moved us to CiviCRM wildcard sub-path matching, so several routes
-     * deliberately share one prefix - three under civicrm/dfc/v2/users, two under
-     * civicrm/dfc/v2/organizations. What must be unique is the (path, dfc_shape)
-     * pair: two routes with the same prefix AND the same shape would be two
-     * civicrm_menu rows competing for one request.
+     * CRM_Core_Menu::readXML() overwrites a duplicate <path>, so two rows on
+     * this prefix do not mean two handlers - they mean one of them silently
+     * disappears. OrganizationRoutes is the dispatcher that prevents that.
      */
-    public function testEveryRouteIsUniquelyIdentifiedByPathAndShape(): void
+    public function testTheOrganizationPrefixHasExactlyOneDispatcher(): void
     {
-        $seen = [];
+        $rows = [];
         foreach ($this->menu->item as $item) {
-            $key = (string) $item->path . "\0" . (string) $item->page_arguments;
-            self::assertArrayNotHasKey(
-                $key,
-                $seen,
-                'two routes share a path AND a dfc_shape (' . (string) $item->path
-                . '), so which one handles a request is ambiguous'
+            if ((string) $item->path === self::ROUTE_PREFIX . '/organizations') {
+                $rows[] = (string) $item->page_callback;
+            }
+        }
+
+        self::assertSame([OrganizationRoutes::class], $rows);
+    }
+
+    /**
+     * The generic query-argument container handler is not a route any more.
+     *
+     * Keeping this assertion means a future edit cannot reintroduce the flat
+     * `organizations/addresses` style rows without noticing that the real path
+     * hierarchy is the contract.
+     */
+    public function testNoRouteUsesTheLegacyContainerQueryHandler(): void
+    {
+        foreach ($this->menu->item as $item) {
+            self::assertStringNotContainsString(
+                'dfc_container=',
+                (string) $item->page_arguments,
+                'route ' . (string) $item->path . ' must be dispatched from the path hierarchy'
             );
-            $seen[$key] = true;
+            self::assertStringNotContainsString(
+                'LdpContainer',
+                (string) $item->page_callback,
+                'route ' . (string) $item->path . ' must not use the legacy container handler'
+            );
         }
     }
 
     /**
-     * @return list<string> paths declared as LDP containers
+     * Duplicate <path> values are not routes: CiviCRM overwrites them.
+     */
+    public function testEveryRoutePrefixIsDeclaredExactlyOnce(): void
+    {
+        $declared = $this->declaredPaths();
+
+        self::assertSame(
+            count($declared),
+            count(array_unique($declared)),
+            'two menu rows share a <path>, so CiviCRM will silently drop one of them'
+        );
+    }
+
+    /**
+     * @return list<string> paths declared as LDP containers via query argument
      */
     private function declaredContainerPaths(): array
     {
@@ -365,62 +446,5 @@ final class RouteContractTest extends TestCase
         }
 
         return $paths;
-    }
-
-    /**
-     * Every shared prefix must be distinguishable from the sub-path alone.
-     *
-     * Two routes can share a prefix legitimately in two different ways:
-     *  - both are dfc_shape routes, distinguished by the shape;
-     *  - one is a dfc_container route (the bare prefix IS the container, so the
-     *    sub-path is empty) and the other is a dfc_shape route (a non-empty
-     *    sub-path). The empty/non-empty distinction does the work, so a
-     *    container route legitimately has no dfc_shape.
-     *
-     * What must never happen is two routes on one prefix that are
-     * indistinguishable once the sub-path is known.
-     */
-    public function testSharedPrefixesAreAlwaysDistinguishable(): void
-    {
-        $byPath = [];
-        foreach ($this->menu->item as $item) {
-            $byPath[(string) $item->path][] = (string) $item->page_arguments;
-        }
-
-        foreach ($byPath as $path => $args) {
-            if (count($args) < 2) {
-                continue;
-            }
-
-            $shapes = array_values(array_filter(
-                $args,
-                static fn (string $a): bool => str_starts_with($a, 'dfc_shape=')
-            ));
-            $containers = array_values(array_filter(
-                $args,
-                static fn (string $a): bool => str_starts_with($a, 'dfc_container=')
-            ));
-
-            self::assertLessThanOrEqual(
-                1,
-                count($containers),
-                'route ' . $path . ' declares more than one dfc_container; a prefix can be '
-                . 'either a container or a set of shapes, never both as containers'
-            );
-
-            if ($containers !== []) {
-                // The container answers only for an EMPTY sub-path, which is
-                // unambiguous against any dfc_shape (those all consume >=1
-                // segment). Nothing more to assert.
-                continue;
-            }
-
-            self::assertSame(
-                count($args),
-                count(array_unique($shapes)),
-                'route ' . $path . ' shares its prefix but two of its routes declare the '
-                . 'same dfc_shape, so a request cannot be dispatched'
-            );
-        }
     }
 }

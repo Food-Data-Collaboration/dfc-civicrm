@@ -36,7 +36,7 @@ is `@since 6.9` and declaring it would raise the floor to 6.9.
 ### What "supported" means here, honestly
 
 **Tested: PHP 8.1 only** — the one interpreter available in this project's
-environment. The 1135-test unit suite passes there.
+environment. The 1429-test unit suite passes there.
 
 **Declared but not yet executed: PHP 8.2, 8.3, 8.4, 8.5.** The CI matrix that
 covers them has never run, because the repository has no remote configured. An
@@ -75,6 +75,49 @@ agree, because a comment stating the invariant did not prevent the drift.
 ## [Unreleased]
 
 ### Added
+
+- **Real DFC routes: the menu no longer answers with CiviCRM's permission
+  page.** Exactly three menu rows remain — `webid` → `PlatformWebId`,
+  `organizations` → `OrganizationRoutes`, `persons` → `PersonResource` — each
+  with `<access_callback>1</access_callback>` and no `<access_arguments>`.
+  CiviCRM's menu layer can express one permission string per route and answers
+  a refusal with its own HTML permission page, emitted before the handler runs:
+  the client asks for JSON-LD and gets HTML, with no `x-dfc-version` and no
+  protocol error code. The access decision therefore moved into `DfcRuntime`
+  and `AuthorizationStage`, where it is expressed in the DFC error vocabulary.
+  This is not a weakening — `access dfc api` and `read`/`write dfc data` are
+  still checked by name, and an anonymous caller still gets 401 with a Bearer
+  challenge. `DfcRuntime` also owns enablement (`dfc_enabled`, off by default;
+  a disabled surface answers 404 `resource_not_found`) and the read gate
+  (`dfc_read_policy`, default `permission_and_allowlist`, an unrecognised value
+  failing closed), plus the sub-path parse (`SubPath`, malformed → 400).
+  `PlatformWebId` renders the platform WebID as a
+  `foaf:PersonalProfileDocument` + `dfc-t:Platform` graph with inline `foaf` /
+  `dfc-t` prefixes (the published context defines neither), versions and the
+  identity-service link from the release config, and a platform name that
+  falls back to the site host rather than a placeholder. `DfcJsonLdSerializer`
+  accepts an optional inline prefix map additively: without prefixes the
+  context is still the plain string, so existing documents do not move.
+  `OrganizationRoutes` is one prefix for the whole organization hierarchy:
+  empty sub-path → `ldp:BasicContainer` over the authoritative Organization
+  semantic ids; `{id}` → the Organization resource; nested `addresses`,
+  `physical-places`, `affiliated-to`, `social-medias`, `customer-categories`
+  → containers; `{id}/physical-places/{placeId}[/index]` → the persisted
+  resource; anything else → 404. The previous menu declared `/organizations`
+  twice and flattened extension paths into their own rows, so
+  `CRM_Core_Menu::readXML()` silently overwrote one of them and nested paths
+  reached the wrong handler. `WebIdRepository::findByWebId()` added read-only;
+  `CiviCrmContactPersistence::organizationSemanticIds()` reads the identity
+  table directly (sorted, so the container bytes are deterministic).
+  `ProtectedContactResourceSupport::emit()`/`emitError()` now check
+  `headers_sent()` before sending headers and emit problem documents for every
+  thrown failure.
+  **Deferred on purpose, not forgotten:** `/identity-service`,
+  `/users/{userId}/webid`, `/users/{userId}/prefs`,
+  `/users/{userId}/privateTypeIndex` and `/phone-numbers/{phoneNumberId}/index`
+  stay unrouted until a handler exists — a route whose page class does not
+  exist is a 500 on every request. `RouteContractTest` asserts they are real
+  contract paths that are neither declared nor claimed.
 
 - **Protected Organization and Person create/read (CP-3).**
   `OrganizationResource` + `PersonResource` + shared
@@ -286,6 +329,19 @@ agree, because a comment stating the invariant did not prevent the drift.
   `2026  Food-Data-Collaboration`.
 
 ### Changed
+
+- **`dfc_base_path` now defaults to `civicrm/dfc/v2`.** It defaulted to
+  `dfc/v2`, which advertised `https://site.example/dfc/v2/webid` — a URI the
+  route table does not answer. The default is now the internal route path, and
+  the setting stays overridable for a reverse proxy that rewrites the prefix.
+  `DfcReleaseContext` joins `CRM_Utils_System::baseURL()` with the sanitised
+  setting (falling back to the internal path when empty, NULL or unsafe) and
+  upgrades a public `http://` base to `https://`: `DfcReleaseConfig` refuses to
+  mint a WebID over plaintext on a non-loopback host, and a TLS-terminating
+  box reports `http://` through `CIVICRM_UF_BASEURL`, so without the upgrade
+  every route there would 500 while building its config. Loopback hosts keep
+  `http`, so the local and unit suites stay usable. `challengeRealm()` applies
+  the same rule to the Bearer `realm`.
 
 - **The DFC dev OIDC realm moved to
   `https://keycloak-markhor-36.pikapod.net/realms/dev`.** Updated the live

@@ -56,10 +56,11 @@ use Civi\Dfc\V2\Identity\Exception\InvalidConfigurationException;
  * 3. Platform base URI, platform WebID, Identity Service, semantic base
  *      Source: THIS DEPLOYMENT, not the DFC release. These describe *this
  *      CiviCRM site*, so they come from the `platform_base_uri` argument (the
- *      site base URL joined with the `dfc_base_path` setting, default `dfc/v2`
- *      — see dfc_civicrm.php). No release descriptor can supply them, and this
- *      class will not invent them: fromDescriptorArray() fails if
- *      `platform_base_uri` is absent rather than falling back to a placeholder.
+ *      site base URL joined with the `dfc_base_path` setting, default
+ *      `civicrm/dfc/v2` — see dfc_civicrm.php). No release descriptor can
+ *      supply them, and this class will not invent them: fromDescriptorArray()
+ *      fails if `platform_base_uri` is absent rather than falling back to a
+ *      placeholder.
  *
  *      Default *shapes*, all overridable, follow the DFC standard's own examples
  *      verbatim: `https://platform.ex/webid`,
@@ -327,6 +328,28 @@ final class DfcReleaseConfig
     /** Always ends in exactly one '/'. */
     public function platformBaseUri(): string
     {
+        return $this->platformBaseUri;
+    }
+
+    /**
+     * The `WWW-Authenticate` realm for this deployment.
+     *
+     * RFC 9110 §11.6.1 requires a challenge, and this extension's
+     * {@see \Civi\Dfc\V2\Controller\Error\AuthenticateChallenge} additionally
+     * requires the realm to be an absolute `https` URI. A development site is
+     * routinely served over plain HTTP (`CIVICRM_UF_BASEURL` on the dev box is
+     * `http://...`), and refusing to build a challenge there would turn every
+     * 401 into a 500.
+     *
+     * The realm is an identifier, not a fetch target, so upgrading only the
+     * scheme is safe: the authority and path still name this deployment.
+     */
+    public function challengeRealm(): string
+    {
+        if (str_starts_with($this->platformBaseUri, 'http://')) {
+            return 'https://' . substr($this->platformBaseUri, strlen('http://'));
+        }
+
         return $this->platformBaseUri;
     }
 
@@ -837,7 +860,7 @@ final class DfcReleaseConfig
             throw new InvalidConfigurationException(sprintf(
                 'The override "%s" is required: the public platform base URI is a property of this deployment '
                 . 'and cannot be derived from a DFC release descriptor. Supply it as the site base URL joined '
-                . 'with the dfc_base_path setting (default "dfc/v2").',
+                . 'with the dfc_base_path setting (default "civicrm/dfc/v2").',
                 $key
             ));
         }

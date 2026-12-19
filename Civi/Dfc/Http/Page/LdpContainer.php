@@ -4,59 +4,77 @@ declare(strict_types=1);
 
 namespace Civi\Dfc\Http\Page;
 
-use Civi\Dfc\V2\Mapping\DfcResourceRepository;
-use Civi\Dfc\V2\Security\DfcVersionHeader;
-use Civi\Dfc\V2\Serialization\DfcJsonLdSerializer;
+use Civi\Dfc\V2\Controller\Error\DfcApiException;
+use Civi\Dfc\V2\Controller\Error\ProtocolError;
+use Civi\Dfc\V2\Identity\UriFactory;
 use Civi\Dfc\V2\Serialization\DfcReleaseContext;
 
 /**
  * Existing-contract LDP Basic Container reader.
  *
  * This is intentionally read-only. Container name comes from `container`
- * (repository key); container URI from `container_id` or `id`. No contained
- * resource is created, merged, inferred, or dropped. `x-dfc-version` is
- * required. Content type is JSON-LD; other serializations are not emitted.
+ * (repository key); container URI from `container_id`, `id`, or — when the
+ * request arrives over one of the registered prefixes — from the release
+ * config's {@see UriFactory}. No contained resource is created, merged,
+ * inferred, or dropped. `x-dfc-version` is required. Content type is JSON-LD;
+ * other serializations are not emitted.
+ *
+ * The dedicated organization dispatcher ({@see OrganizationRoutes}) is the
+ * route CiviCRM invokes for `/organizations...`; this page remains the generic
+ * single-container handler and shares {@see LdpContainerReader} with it.
  */
 final class LdpContainer
 {
     public function run(): void
     {
-        $requestedVersion = $_SERVER['HTTP_X_DFC_VERSION'] ?? NULL;
-        DfcVersionHeader::validate(is_string($requestedVersion) ? $requestedVersion : NULL, DfcReleaseContext::config());
+        try {
+            DfcRuntime::assertEnabled();
+            ProtectedContactResourceSupport::assertRequestVersion();
 
-        $containerName = isset($_GET['container'])
-            ? (string) $_GET['container']
-            : (isset($_GET['dfc_container']) ? (string) $_GET['dfc_container'] : '');
-        if ($containerName === '') {
-            $containerName = isset($_GET['dfc_shape']) ? (string) $_GET['dfc_shape'] : '';
-        }
-        // XML `page_arguments=dfc_container=X` supplies short names such as
-        // `physical-places`; repository keys use contract-relative containers.
-        if ($containerName !== '' && !str_contains($containerName, '/')) {
-            if ($containerName === 'addresses' || $containerName === 'physical-places' || $containerName === 'affiliated-to' || $containerName === 'social-medias' || $containerName === 'customer-categories') {
-                $containerName = 'organizations/' . $containerName;
+            $method = DfcRuntime::method();
+            if ($method !== 'GET' && $method !== 'HEAD') {
+                throw DfcApiException::of(ProtocolError::invalidRequest());
             }
-        }
-        $containerId = isset($_GET['container_id']) ? (string) $_GET['container_id'] : (isset($_GET['id']) ? (string) $_GET['id'] : '');
-        if ($containerId === '') {
-            throw new \RuntimeException('Container URI (container_id/id) is required.');
-        }
 
-        $repository = new DfcResourceRepository();
-        $members = $containerName === '' ? [] : $repository->memberIds($containerName, FALSE);
-        $document = (new DfcJsonLdSerializer())->container(
-            $containerId,
-            $members,
-            DfcReleaseContext::contextUrl()
-        );
-        $body = (new DfcJsonLdSerializer())->encode($document);
+            DfcRuntime::assertMayRead();
 
-        foreach (DfcResourcePage::headers() as $name => $values) {
-            foreach ($values as $value) {
-                header($name . ': ' . $value);
+            $containerName = isset($_GET['container'])
+                ? (string) $_GET['container']
+                : (isset($_GET['dfc_container']) ? (string) $_GET['dfc_container'] : '');
+            if ($containerName === '') {
+                $containerName = isset($_GET['dfc_shape']) ? (string) $_GET['dfc_shape'] : '';
             }
+            // `page_arguments=dfc_container=X` supplies short names such as
+            // `physical-places`; repository keys use contract-relative containers.
+            if ($containerName !== '' && !str_contains($containerName, '/')) {
+                if (in_array($containerName, [
+                    'addresses',
+                    'physical-places',
+                    'affiliated-to',
+                    'social-medias',
+                    'customer-categories',
+                ], TRUE)) {
+                    $containerName = UriFactory::COLLECTION_ORGANIZATIONS . '/' . $containerName;
+                }
+            }
+
+            $config = DfcReleaseContext::config();
+            $containerId = isset($_GET['container_id'])
+                ? (string) $_GET['container_id']
+                : (isset($_GET['id']) ? (string) $_GET['id'] : '');
+            if ($containerId === '') {
+                if ($containerName === '') {
+                    throw DfcApiException::of(ProtocolError::invalidRequest());
+                }
+                $segments = explode('/', trim($containerName, '/'));
+                $containerId = (new UriFactory($config))->ldpContainerUri(...$segments);
+            }
+
+            ProtectedContactResourceSupport::emit(
+                (new LdpContainerReader())->render($containerName, $containerId, $config)
+            );
+        } catch (\Throwable $error) {
+            ProtectedContactResourceSupport::emitError($error);
         }
-        echo $body;
-        \CRM_Utils_System::civiExit();
     }
 }

@@ -96,8 +96,9 @@ final class BearerTokenExtractor
     public function __construct(DfcReleaseConfig $config)
     {
         // Validated once, here, because it is echoed into a response header on
-        // every 401 this interface produces.
-        $this->realm = AuthenticateChallenge::bearer($config->platformBaseUri())->realm();
+        // every 401 this interface produces. `challengeRealm()` upgrades a plain
+        // HTTP development base to the https form the challenge grammar requires.
+        $this->realm = AuthenticateChallenge::bearer($config->challengeRealm())->realm();
     }
 
     /** The `realm` parameter of every challenge this extractor produces. */

@@ -46,14 +46,22 @@ final class PersonResource
 
     private ?BearerAuthenticator $authenticator;
 
+    /**
+     * CiviCRM instantiates a `\Page\` callback as `new $class($title, $mode)`.
+     * Accepting `mixed` keeps that invocation from turning into a TypeError; the
+     * values are only used when they are the expected objects (tests inject
+     * them directly).
+     */
     public function __construct(
-        ?CiviCrmContactPersistence $persistence = NULL,
-        ?ContactMapper $mapper = NULL,
-        ?BearerAuthenticator $authenticator = NULL
+        mixed $persistence = NULL,
+        mixed $mapper = NULL,
+        mixed $authenticator = NULL
     ) {
-        $this->persistence = $persistence ?? new CiviCrmContactPersistence();
-        $this->mapper = $mapper ?? new ContactMapper();
-        $this->authenticator = $authenticator;
+        $this->persistence = $persistence instanceof CiviCrmContactPersistence
+            ? $persistence
+            : new CiviCrmContactPersistence();
+        $this->mapper = $mapper instanceof ContactMapper ? $mapper : new ContactMapper();
+        $this->authenticator = $authenticator instanceof BearerAuthenticator ? $authenticator : NULL;
     }
 
     /**
@@ -72,7 +80,11 @@ final class PersonResource
             throw DfcApiException::of(ProtocolError::invalidRequest());
         }
 
-        $node = $this->persistence->exportContactBySemanticId($id, $checkPermissions);
+        try {
+            $node = $this->persistence->exportContactBySemanticId($id, $checkPermissions);
+        } catch (\RuntimeException $notFound) {
+            throw DfcApiException::of(ProtocolError::notFound());
+        }
         if (($node['@type'] ?? '') !== 'dfc-b:Person') {
             throw DfcApiException::of(ProtocolError::notFound());
         }
@@ -162,6 +174,8 @@ final class PersonResource
     public function run(): void
     {
         try {
+            DfcRuntime::assertEnabled();
+
             // The wire contract names the release. Checked before dispatch, on every
             // method, so a mismatched client is told what to send rather than being
             // half-interpreted.
@@ -169,7 +183,8 @@ final class PersonResource
 
             $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 
-            if ($method === 'GET') {
+            if ($method === 'GET' || $method === 'HEAD') {
+                DfcRuntime::assertMayRead();
                 ProtectedContactResourceSupport::emit(
                     $this->renderWithContext($this->requestedPersonId(), TRUE)
                 );
@@ -204,12 +219,28 @@ final class PersonResource
     /**
      * The person named by the route.
      *
-     * The menu declares `dfc_shape={personId}/index`; the `/index` suffix is part of
-     * the contract's shape path and is stripped here rather than being treated as part
-     * of the identifier.
+     * The menu declares one `persons` prefix and this handler parses the
+     * remainder, so `/persons/{personId}` and `/persons/{personId}/index` both
+     * resolve to the same identifier. The `/index` suffix is part of the
+     * contract's shape path and is dropped here rather than being treated as
+     * part of the identifier.
+     *
+     * The query-string fallback is kept only for callers that have not moved to
+     * the path hierarchy yet; it is not how the route is addressed.
      */
     private function requestedPersonId(): string
     {
+        $sub = DfcRuntime::subPath('civicrm/dfc/v2/persons');
+        $segments = $sub->segments();
+        if ($segments !== []) {
+            if (count($segments) === 1) {
+                return $segments[0];
+            }
+            if (count($segments) === 2 && $segments[1] === 'index') {
+                return $segments[0];
+            }
+        }
+
         $candidate = (string) ($_GET['personId'] ?? $_GET['id'] ?? $_GET['dfc_shape'] ?? '');
 
         return preg_replace('#/index$#', '', $candidate) ?? $candidate;

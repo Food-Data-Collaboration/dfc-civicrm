@@ -32,7 +32,7 @@ Stable custom group + field names are runtime lookups, **not numeric IDs**. Cond
 
 No LWA schema changes; no LWA-owned field created; no turnover/what3words/affiliation/session/shipping invention; no invented coordinates; no silently discarding unsupported GeoJSON; no silent merge or overwrite; no product/order; no numeric Civi ID or invented public IRI output; no comma-guessing for address-line boundaries; no `state_province`→`region` conflation; no production-type fuzzy match; no OIDC shortcut.
 
-**Not yet:** contact reconciliation/provenance, matching, conflict resolution, update/merge/overwrite, canonical selection beyond explicit region target, full HTTP/LDP conformance, CORS (BLK-021), WebID public access (BLK-019), CP-4 session/present full CP-4, CP-5, CP-6, CP-7. The tested **create/export** path does not claim full rebuilt extension or complete CP-3.
+**Not yet:** contact reconciliation/provenance, matching, conflict resolution, update/merge/overwrite, canonical selection beyond explicit region target, full HTTP/LDP conformance, CORS (BLK-021), CP-4 session/present full CP-4, CP-5, CP-6, CP-7. WebID public access (BLK-019) is resolved: the menu rows use `access_callback=1`, `/webid` is public and data routes require `access dfc api` + `read dfc data` (BLK-019). The tested **create/export** path does not claim full rebuilt extension or complete CP-3.
 
 ## Tests
 

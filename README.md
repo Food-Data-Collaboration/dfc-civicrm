@@ -4,19 +4,27 @@ Native CiviCRM extension exposing the DFC v2 JSON-LD / LDP / WebID HTTP
 interface, mapping DFC v2 identities and relationships onto native CiviCRM
 entities.
 
-> **Status: pre-alpha. Installs nothing usable.**
+> **Status: pre-alpha. Three routes answer HTTP.**
 >
 > The protocol, identity, security and validation layers exist and are covered
-> by 1098 unit tests. **No DFC resource endpoint is served**, and nothing here
-> has ever run inside a CiviCRM installation — no CiviCRM instance exists in this
-> project's environment (BLK-005). `<develStage>alpha`, so CiviCRM will not list
-> it in the Extensions Directory either.
+> by 1424 unit tests. Three DFC routes are registered — `/webid`,
+> `/organizations` and `/persons/{personId}/index` — all behind `dfc_enabled`
+> (off by default, and a disabled surface answers 404) and, for data,
+> `access dfc api` + `read dfc data`. The extension installs, enables,
+> disables and uninstalls on CiviCRM 6.16.5 (CP-2), and protected
+> Organization/Person create → export → re-apply-conflict has been verified
+> against it (CP-3). **Not claimed:** black-box HTTP/LDP conformance, a live
+> authorising IdP token (BLK-023), CORS, upstream SHACL conformance
+> (BLK-022). `<develStage>alpha`, so CiviCRM will not list it in the
+> Extensions Directory.
 >
 > Read [`CHANGELOG.md`](./CHANGELOG.md) before forming an opinion about what
 > works. It is specific about what does not.
 
-Tracked locally only — **no remote is configured yet**. See
-[Before the first release](#before-the-first-release).
+Tracked at
+[`Food-Data-Collaboration/dfc-civicrm`](https://github.com/Food-Data-Collaboration/dfc-civicrm);
+no release tag exists yet, so there is nothing to install from a release URL.
+See [Before the first release](#before-the-first-release).
 
 ## What gets built here
 
@@ -41,7 +49,7 @@ persist.
 
 ```bash
 composer install                              # vendor/ is not committed
-./vendor/bin/phpunit --testsuite unit         # 1098 tests, no CMS needed
+./vendor/bin/phpunit --testsuite unit         # 1429 tests, no CMS needed
 ```
 
 The unit suite needs no CiviCRM, no database and no site. That is deliberate:
@@ -60,9 +68,10 @@ published key set is shaped the way this extension assumes. It is a separate
 CI job, non-blocking on pull requests. See
 [`CONTRIBUTING.md`](./CONTRIBUTING.md#the-conformance-suite-is-not-in-the-gate).
 
-There is nothing to install into a site yet. When there is, it is
-`build/dfc_civicrm-<version>.tar.gz`, unpacked into the CiviCRM extensions
-directory.
+It is `build/dfc_civicrm-<version>.tar.gz`, unpacked into the CiviCRM extensions
+directory and enabled with `cv ext:enable dfc_civicrm`, then
+`cv upgrade:db --mode=ext` for the schema. There is no release tag yet: the
+archive is built by `tools/build-release.sh`.
 
 ## Layout
 
@@ -148,23 +157,23 @@ needs; the right is the state today.
 | A git remote | ✅ **done 2026-10-08** — `Food-Data-Collaboration/dfc-civicrm`. Public, untagged: no release tag exists yet, so there is nothing to install until CP-7 | BLK-001 closed |
 | Real maintainer name and email in `info.xml` | ✅ **done 2026-10-08** — `Food Data Collaboration` / `hello@fooddatacollaboration.org.uk` (the org's shared inbox, not a dedicated security address; `SECURITY.md` prefers GitHub private advisory reporting). `composer.json` `name` corrected to `food-data-collaboration/dfc-civicrm` | BLK-001 closed |
 | `LICENSE` file | ✅ **added 2026-10-08** — full AGPL-3.0 text, from the SPDX canonical copy, with the appendix `{{ year }}  {{ organization }}` placeholder filled (`2026  Food-Data-Collaboration`). Verified byte-identical operative terms against a second independent copy before adding | — |
-| CiviCRM dev instance | ❌ **none** — no install, upgrade, disable/re-enable, uninstall or HTTP request has been tested on any CiviCRM version. `info.xml` claims 5.74+; that claim is derived from the four mixin versions used, not tested | BLK-005 |
+| CiviCRM dev instance | ⚠️ **partly done** — a CiviCRM 6.16.5 Standalone instance exists on Jelastic. CP-2 lifecycle (install, enable, disable, re-enable, uninstall, reinstall) and CP-3 protected create/read/conflict have been run against it. **Not yet done:** any black-box HTTP request through its routing layer; the DFC routes answer protocol errors rather than HTML, but end-to-end HTTP verification is still outstanding | BLK-005 |
 | OIDC test IdP with a `client_credentials` client | ✅ **live 2026-12-15** — the dev realm moved to `https://keycloak-markhor-36.pikapod.net/realms/dev`; discovery, JWKS and `client_credentials` were verified with the existing `dev.civicrm.php` client (credential kept outside the repo). The token carries `aud=account` and only `profile email`; the IdP still needs a DFC audience mapper and DFC client scopes before a live token authorises a DFC read (live verification through the production factory accepted the token when configured with that audience) | BLK-023 |
 | Conformance suite beyond the live JWKS check | ❌ one test class only — no cross-connector parity assertions, no HTTP/LDP/WebID black-box suite | CP-7 |
 | Ruling on the undecided protocol questions | ❌ open — 406-vs-415, the product/order unsupported-resource status and code, per-caller export visibility, `ldp:contains` shape, pagination parameter names | BLK-008…011 |
 
 ### The remote, specifically
 
-No remote is configured. Consequences, in order of how much they block:
+The extension is pushed to `Food-Data-Collaboration/dfc-civicrm` (BLK-001 closed
+2026-10-08) and has no release tag. Consequences still standing:
 
-1. `SECURITY.md` has no working vulnerability reporting route. The maintainer
-   address in `info.xml` is deliberately non-routable. **This is the one item
-   here with a security consequence rather than a schedule one.**
-2. `.github/workflows/release.yml` cannot run. It is written and syntax-checked
-   but has never executed — see the header comment in that file, which says so
-   in the same terms.
-3. `info.xml`'s repository URLs resolve nowhere.
-4. No review, no second pair of eyes, no issue tracker.
+1. `SECURITY.md`'s preferred route (a GitHub private advisory) now resolves;
+   the `info.xml` maintainer address is an org shared inbox, not a dedicated
+   security address.
+2. `.github/workflows/release.yml` is written and syntax-checked but has never
+   executed — see the header comment in that file.
+3. Nothing has been tagged, so no install URL exists for the Extensions
+   Directory. `<develStage>alpha` excludes it from the directory anyway.
 
 ## Conventions
 

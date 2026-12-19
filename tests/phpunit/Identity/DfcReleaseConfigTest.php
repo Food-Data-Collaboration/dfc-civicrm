@@ -125,6 +125,27 @@ final class DfcReleaseConfigTest extends TestCase
         self::assertSame('https://platform.example/dfc/v2/semantic/', $config->semanticResourceBaseUri());
     }
 
+    public function testTheChallengeRealmIsAlwaysHttps(): void
+    {
+        // RFC 6750 wants an https realm, and AuthenticateChallenge refuses
+        // anything else. A loopback dev site is legitimately served over http,
+        // so the scheme is upgraded while the authority and path are kept.
+        self::assertSame(
+            'https://platform.example/dfc/v2/',
+            self::fixtureConfig()->challengeRealm()
+        );
+
+        self::assertSame(
+            'https://localhost:8080/dfc/v2/',
+            self::fixtureConfig('http://localhost:8080/dfc/v2')->challengeRealm()
+        );
+
+        self::assertSame(
+            'https://crm.example/civicrm/dfc/v2/',
+            self::fixtureConfig('https://crm.example/civicrm/dfc/v2')->challengeRealm()
+        );
+    }
+
     public function testToArrayExposesConfigurationAndNothingElse(): void
     {
         $asArray = self::fixtureConfig()->toArray();

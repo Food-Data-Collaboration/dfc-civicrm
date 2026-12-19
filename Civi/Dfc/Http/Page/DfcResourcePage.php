@@ -4,20 +4,20 @@ declare(strict_types=1);
 
 namespace Civi\Dfc\Http\Page;
 
-use Civi\Dfc\V2\Serialization\DfcJsonLdSerializer;
-use Civi\Dfc\V2\Serialization\DfcReleaseContext;
-use Civi\Dfc\V2\Mapping\DfcResourceRepository;
+use Civi\Dfc\V2\Controller\Error\DfcApiException;
+use Civi\Dfc\V2\Controller\Error\ProtocolError;
 use Civi\Dfc\V2\Controller\Http\ProtocolResponse;
 use Civi\Dfc\V2\Controller\Http\ResponseHeaders;
-use Civi\Dfc\V2\Security\DfcVersionHeader;
+use Civi\Dfc\V2\Mapping\DfcResourceRepository;
+use Civi\Dfc\V2\Serialization\DfcJsonLdSerializer;
+use Civi\Dfc\V2\Serialization\DfcReleaseContext;
 
 /**
  * Conforming JSON-LD resource + LDP Basic Container reads.
  *
- * Routes use `id`, `container`, `container_id`, `checkPermissions`.
- * Existing `checkMenu` permission gates route access; OIDC/finer read-policy
- * wrappers remain separate CP-1/CP-3 work. `x-dfc-version` is required in HTTP
- * `run()`, matching DFC contract; `render*()` methods are framework-free tests.
+ * Routes use `id`, `container`, `container_id`, or the real path hierarchy.
+ * `x-dfc-version` is required in HTTP `run()`, matching the DFC contract;
+ * `render*()` methods are framework-free tests.
  */
 final class DfcResourcePage
 {
@@ -27,7 +27,7 @@ final class DfcResourcePage
         $repository = new DfcResourceRepository();
         $node = $repository->findById($semanticId, FALSE);
         if ($node === NULL) {
-            throw new \RuntimeException('DFC resource not found.'); // HTTP wrapper maps to protocol 404 in routed wrapper.
+            throw DfcApiException::of(ProtocolError::notFound());
         }
         return (new DfcJsonLdSerializer())->document($node, $contextUrl);
     }
@@ -55,52 +55,61 @@ final class DfcResourcePage
 
     public function run(): void
     {
-        $contextUrl = DfcReleaseContext::contextUrl();
-        $versionHeader = $_SERVER['HTTP_X_DFC_VERSION'] ?? $_SERVER['HTTP_X_DFC_VERSION_'] ?? NULL;
-        DfcVersionHeader::validate(is_string($versionHeader) ? $versionHeader : NULL, DfcReleaseContext::config());
-        // `@context` from runtime release configuration; content negotiation is
-        // narrowed to JSON-LD here; full ContentNegotiator routing is separate.
-        $accept = $_SERVER['HTTP_ACCEPT'] ?? '';
-        if (is_string($accept) && trim($accept) !== '' && trim($accept) !== '*/*') {
-            // DFC contract includes application/ld+json; don't emit unrequested
-            // RDF serializations. Media-type negotiation can call
-            // ContentNegotiator in a full router.
-        }
+        try {
+            DfcRuntime::assertEnabled();
+            ProtectedContactResourceSupport::assertRequestVersion();
 
-        if (isset($_GET['container']) || isset($_GET['container_id'])) {
-            $containerName = (string) ($_GET['container'] ?? '');
-            $containerId = (string) ($_GET['container_id'] ?? $_GET['id'] ?? '');
-            if ($containerId === '') {
-                throw new \RuntimeException('container_id is required.');
+            $method = DfcRuntime::method();
+            if ($method !== 'GET' && $method !== 'HEAD') {
+                throw DfcApiException::of(ProtocolError::invalidRequest());
             }
-            $repository = new DfcResourceRepository();
-            $members = $containerName === '' ? [] : $repository->memberIds($containerName, FALSE);
-            $document = (new DfcJsonLdSerializer())->container($containerId, $members, $contextUrl);
-        } else {
-            $semanticId = (string) ($_GET['id'] ?? $_GET['@id'] ?? $_GET['dfc_shape'] ?? '');
-            if ($semanticId === '' && class_exists(\CRM_Utils_System::class) && method_exists(\CRM_Utils_System::class, 'currentURL')) {
-                try {
-                    $currentUrl = (string) \CRM_Utils_System::currentURL();
-                    $semanticId = $currentUrl;
-                    if (str_ends_with($semanticId, '/index')) {
-                        $semanticId = substr($semanticId, 0, -strlen('/index'));
-                    }
-                } catch (\Throwable $e) {
-                    $semanticId = '';
+
+            DfcRuntime::assertMayRead();
+            $config = DfcReleaseContext::config();
+            $contextUrl = $config->contextUrl();
+
+            if (isset($_GET['container']) || isset($_GET['container_id'])) {
+                $containerName = (string) ($_GET['container'] ?? '');
+                $containerId = (string) ($_GET['container_id'] ?? $_GET['id'] ?? '');
+                if ($containerId === '') {
+                    throw DfcApiException::of(ProtocolError::invalidRequest());
                 }
+                $document = (new LdpContainerReader())->render($containerName, $containerId, $config);
+            } else {
+                $semanticId = (string) ($_GET['id'] ?? $_GET['@id'] ?? $_GET['dfc_shape'] ?? '');
+                if ($semanticId === '') {
+                    $semanticId = $this->pathSemanticId();
+                }
+                if ($semanticId === '') {
+                    throw DfcApiException::of(ProtocolError::invalidRequest());
+                }
+                $document = $this->renderResource($semanticId, $contextUrl);
             }
-            if ($semanticId === '') {
-                throw new \RuntimeException('id is required.');
+
+            ProtectedContactResourceSupport::emit($document);
+        } catch (\Throwable $error) {
+            ProtectedContactResourceSupport::emitError($error);
+        }
+    }
+
+    /**
+     * The resource id carried by `/organizations/{orgId}/physical-places/{placeId}[/index]`.
+     */
+    private function pathSemanticId(): string
+    {
+        $sub = DfcRuntime::subPath('civicrm/dfc/v2/organizations');
+        $segments = $sub->segments();
+        $count = count($segments);
+
+        if ($count >= 3 && $segments[1] === 'physical-places') {
+            if ($count === 3) {
+                return $segments[2];
             }
-            $document = $this->renderResource($semanticId, $contextUrl);
+            if ($count === 4 && $segments[3] === 'index') {
+                return $segments[2];
+            }
         }
 
-        foreach (self::headers() as $name => $values) {
-            foreach ($values as $value) {
-                header($name . ': ' . $value);
-            }
-        }
-        echo (new DfcJsonLdSerializer())->encode($document);
-        \CRM_Utils_System::civiExit();
+        return '';
     }
 }

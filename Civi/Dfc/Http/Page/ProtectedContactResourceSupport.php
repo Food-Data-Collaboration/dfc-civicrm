@@ -136,7 +136,7 @@ final class ProtectedContactResourceSupport
      */
     public static function emit(array $document, int $status = 200): void
     {
-        if (function_exists('header')) {
+        if (function_exists('header') && !headers_sent()) {
             header('Content-Type: application/ld+json; charset=UTF-8');
             self::echoVersion();
         }
@@ -193,8 +193,11 @@ final class ProtectedContactResourceSupport
             $protocolError = (new ErrorMapper())->fromThrowable($error);
         }
 
-        if (function_exists('header')) {
+        if (function_exists('header') && !headers_sent()) {
             header('Content-Type: application/problem+json; charset=UTF-8');
+            foreach ($protocolError->headers() as $name => $value) {
+                header($name . ': ' . $value);
+            }
             self::echoVersion();
         }
         if (function_exists('http_response_code')) {

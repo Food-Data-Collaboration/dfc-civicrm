@@ -6,6 +6,7 @@ namespace Civi\Dfc\Test\Http\Page;
 
 use Civi\Dfc\Http\Page\ProtectedContactResourceSupport;
 use Civi\Dfc\V2\Controller\Error\DfcApiException;
+use Civi\Dfc\V2\Controller\Error\ProtocolError;
 use Civi\Dfc\V2\Controller\Serialisation\CanonicalJson;
 use Civi\Dfc\V2\Serialization\DfcReleaseContext;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -384,5 +385,70 @@ final class ProtectedContactResourceSupportTest extends TestCase
         } finally {
             unset($_SERVER['HTTP_X_DFC_VERSION']);
         }
+    }
+
+    // -- emit / emitError -----------------------------------------------------
+
+    public function testEmitWritesCanonicalJsonLd(): void
+    {
+        $document = ProtectedContactResourceSupport::output(
+            ['@id' => 'urn:a', '@type' => 'dfc-b:Organization'],
+            'https://platform.example/dfc/v2/context.jsonld'
+        );
+
+        ob_start();
+        try {
+            ProtectedContactResourceSupport::emit($document);
+        } finally {
+            $body = (string) ob_get_clean();
+        }
+
+        self::assertSame(CanonicalJson::encode($document), $body);
+        self::assertStringStartsWith('{"@context":', $body);
+    }
+
+    public function testEmitErrorWritesAProblemDocumentAndNotHtml(): void
+    {
+        ob_start();
+        try {
+            ProtectedContactResourceSupport::emitError(
+                DfcApiException::of(ProtocolError::notFound())
+            );
+        } finally {
+            $body = (string) ob_get_clean();
+        }
+
+        $decoded = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+
+        self::assertSame(404, $decoded['status']);
+        self::assertSame('resource_not_found', $decoded['code']);
+        self::assertStringNotContainsString('<html', strtolower($body));
+    }
+
+    public function testEmitErrorPreservesTheProtocolStatusAndDiagnostics(): void
+    {
+        $_SERVER['HTTP_X_DFC_VERSION'] = '9.9.9';
+
+        try {
+            try {
+                ProtectedContactResourceSupport::assertRequestVersion();
+                self::fail('A mismatched version must be refused.');
+            } catch (DfcApiException $refused) {
+                ob_start();
+                try {
+                    ProtectedContactResourceSupport::emitError($refused);
+                } finally {
+                    $body = (string) ob_get_clean();
+                }
+            }
+        } finally {
+            unset($_SERVER['HTTP_X_DFC_VERSION']);
+        }
+
+        $decoded = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+
+        self::assertSame(422, $decoded['status']);
+        self::assertSame('validation_failed', $decoded['code']);
+        self::assertSame('x-dfc-version', $decoded['violations'][0]['predicate']);
     }
 }

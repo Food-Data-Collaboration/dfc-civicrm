@@ -423,12 +423,12 @@ function dfc_civicrm_settings(): array
             ['domain' => DFC_I18N_DOMAIN]
         ),
         'help_text' => ts(
-            'This is the PUBLIC path advertised in WebID documents and the Identity Service response. The internal CiviCRM route table lives under civicrm/dfc/v2 and is not configurable. Change this only when the DFC base path is fronted by a reverse proxy that rewrites the prefix.',
+            'Defaults to civicrm/dfc/v2, the internal CiviCRM route path, so a stock installation emits URIs it actually answers. Change this only when the DFC base path is fronted by a reverse proxy that rewrites the prefix; the route table itself is not configurable.',
             ['domain' => DFC_I18N_DOMAIN]
         ),
         'type' => 'String',
         'html_type' => 'Text',
-        'default' => 'dfc/v2',
+        'default' => 'civicrm/dfc/v2',
     ];
 
     // -- 3. Auth mode --------------------------------------------------------

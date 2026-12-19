@@ -379,6 +379,35 @@ final class CiviCrmContactPersistence
         return $contactId > 0 ? $contactId : NULL;
     }
 
+    /**
+     * Every Organization semantic id that has been assigned in this deployment.
+     *
+     * Used to build the `/organizations` LDP container from the authoritative
+     * identity table. Sorted so the container's `ldp:contains` is deterministic:
+     * two reads of unchanged data produce the same bytes.
+     *
+     * @return list<string>
+     */
+    public function organizationSemanticIds(bool $checkPermissions = false): array
+    {
+        $rows = DfcIdentity::get($checkPermissions)
+            ->addWhere('dfc_type', 'IN', ['dfc-b:Organization', 'dfc-b:Enterprise'])
+            ->addSelect('semantic_id')
+            ->execute();
+
+        $ids = [];
+        foreach ($rows as $row) {
+            $id = is_array($row) ? ($row['semantic_id'] ?? '') : ($row->semantic_id ?? '');
+            if (is_string($id) && trim($id) !== '') {
+                $ids[] = $id;
+            }
+        }
+
+        sort($ids);
+
+        return $ids;
+    }
+
     /** Export one contact by authoritative DFC @id + attach it to output. */
     public function exportContactBySemanticId(string $semanticId, bool $checkPermissions = true, ?string $regionTarget = null): array
     {
